@@ -221,6 +221,173 @@ export interface OutletProfile {
   duplicate_evidence: string[];
 }
 
+export interface EvidenceItem {
+  label: string;
+  value: string;
+}
+
+export type RuleCode =
+  | "follow_up_due"
+  | "billing_lapsed"
+  | "unit_decline"
+  | "valuable_visit_gap"
+  | "no_billing_history";
+export type SuggestionCategory = "follow_up" | "reactivation";
+export type UnitComparisonState =
+  | "decline"
+  | "increase"
+  | "flat"
+  | "not_comparable_missing_month"
+  | "not_comparable_zero_baseline";
+
+export interface SuggestionReason {
+  rule_code: RuleCode;
+  rule_label: string;
+  category: SuggestionCategory;
+  explanation: string;
+  supporting_values: EvidenceItem[];
+  points: number;
+}
+
+export interface RuleSettings {
+  follow_up_window_days: number;
+  recent_months: number;
+  decline_threshold_pct: number;
+  visit_gap_days: number;
+  valuable_top_pct: number;
+}
+
+export interface RuleDefinition {
+  code: RuleCode;
+  label: string;
+  category: SuggestionCategory;
+  summary: string;
+  effective_rule: string;
+  points: string;
+  data_note: string;
+}
+
+export interface RuleInfo {
+  settings: RuleSettings;
+  defaults: RuleSettings;
+  recent_months_effective: number;
+  recent_window_months: string[];
+  prior_window_months: string[];
+  definitions: RuleDefinition[];
+  settings_note: string;
+}
+
+export interface OutletPickerItem {
+  outlet_code: string;
+  outlet_name: string;
+  display_name: string;
+  outlet_type: string;
+  town: string | null;
+  town_raw: string;
+  owner_name: string;
+  phone: string | null;
+  phone_status: PhoneStatus;
+  status: string | null;
+  status_raw: string;
+  status_normalization: string;
+  credit_terms: string | null;
+  territory_status: TerritoryStatus;
+  scope_basis: "territory" | "previously_visited" | "commitment_or_demo_visit";
+  possible_duplicate_of: string | null;
+  recorded_billing: BillingSummary;
+  last_recorded_visit_date: string | null;
+  last_visit_source: VisitSource | null;
+  open_follow_ups: number;
+  overdue_follow_ups: number;
+}
+
+export interface OutletSuggestion {
+  outlet: OutletPickerItem;
+  priority_score: number;
+  is_reactivation: boolean;
+  has_follow_up: boolean;
+  reasons: SuggestionReason[];
+  dismissed_at: string | null;
+  dismiss_note: string | null;
+}
+
+export interface PlanItem {
+  position: number;
+  plan_date: string;
+  source: "suggested" | "manual";
+  added_at: string;
+  updated_at: string;
+  outlet: OutletPickerItem;
+  priority_score: number;
+  is_reactivation: boolean;
+  reasons: SuggestionReason[];
+}
+
+export interface MyDayCounts {
+  territory_outlets: number;
+  accessible_outlets: number;
+  linked_outlets: number;
+  planned_count: number;
+  suggestion_count: number;
+  reactivation_suggestion_count: number;
+  follow_up_suggestion_count: number;
+  dismissed_count: number;
+}
+
+export interface MyDayResponse {
+  bdm: BdmSummary;
+  business_date: string;
+  business_date_notice: string;
+  latest_reporting_month: string | null;
+  reporting_months: string[];
+  reporting_period_label: string;
+  data_as_of: string | null;
+  planning_notice: string;
+  rule_info: RuleInfo;
+  counts: MyDayCounts;
+  plan: PlanItem[];
+  suggestions: OutletSuggestion[];
+  dismissed_suggestions: OutletSuggestion[];
+  available_outlets: OutletPickerItem[];
+}
+
+export interface UnitComparison {
+  earlier_month: string | null;
+  later_month: string | null;
+  earlier_units: number | null;
+  later_units: number | null;
+  unit_change: number | null;
+  change_pct: number | null;
+  decline_pct: number | null;
+  state: UnitComparisonState;
+  headline: string;
+  explanation: string;
+}
+
+export interface LatestRecordedVisit {
+  record_type: "historical_import" | "demo_app";
+  source_label: string;
+  visit_ref: string;
+  visit_date: string;
+  self_reported: boolean;
+  verified: boolean;
+  check_in: string | null;
+  duration_minutes: number | null;
+  purpose: string | null;
+  remarks: string;
+  note: string;
+}
+
+export interface SuggestionContext {
+  is_suggested: boolean;
+  in_plan: boolean;
+  dismissed: boolean;
+  priority_score: number;
+  is_reactivation: boolean;
+  reasons: SuggestionReason[];
+  summary: string;
+}
+
 export interface OutletBriefResponse {
   outlet: OutletProfile;
   bdm: BdmSummary;
@@ -234,6 +401,14 @@ export interface OutletBriefResponse {
   possible_duplicates: RelatedOutletItem[];
   quality_flags: QualityFlag[];
   conversation_context: string[];
+  reporting_months: string[];
+  reporting_period_label: string;
+  data_as_of: string | null;
+  business_date_notice: string;
+  unit_comparison: UnitComparison | null;
+  latest_recorded_visit: LatestRecordedVisit | null;
+  open_commitments_from_new_visits: CommitmentItem[];
+  suggestion_context: SuggestionContext | null;
 }
 
 export interface FollowUpsResponse {

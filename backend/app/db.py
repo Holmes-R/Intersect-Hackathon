@@ -171,6 +171,38 @@ CREATE TABLE IF NOT EXISTS import_issues (
 
 CREATE INDEX IF NOT EXISTS idx_import_issues_category
     ON import_issues(category);
+
+-- User-owned My Day planning tables. The importer never deletes these.
+CREATE TABLE IF NOT EXISTS my_day_plan_items (
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    plan_date TEXT NOT NULL,
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('suggested', 'manual')),
+    added_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (bdm_code, plan_date, outlet_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_my_day_plan_order
+    ON my_day_plan_items(bdm_code, plan_date, position);
+
+CREATE TABLE IF NOT EXISTS my_day_dismissals (
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    note TEXT,
+    dismissed_at TEXT NOT NULL,
+    PRIMARY KEY (bdm_code, outlet_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_my_day_dismissals_bdm
+    ON my_day_dismissals(bdm_code, dismissed_at);
+
+CREATE TABLE IF NOT EXISTS my_day_rule_settings (
+    bdm_code TEXT PRIMARY KEY REFERENCES bdms(bdm_code),
+    settings_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 

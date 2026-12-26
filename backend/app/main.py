@@ -20,15 +20,22 @@ from .service import (
     DEMO_AUTH_NOTICE,
     DomainValidationError,
     ScopeError,
+    add_to_plan,
     create_app_visit,
+    dismiss_suggestion,
     get_bootstrap,
     get_data_quality,
     get_manager_summary,
+    get_my_day,
     get_outlet_brief,
     get_queue,
     list_follow_ups,
+    remove_from_plan,
+    reorder_plan,
     require_bdm,
+    restore_suggestion,
     update_follow_up,
+    update_rule_settings,
 )
 
 logger = logging.getLogger("visit_companion.api")
@@ -143,6 +150,90 @@ def outlets(
     ),
 ) -> c.QueueResponse:
     return get_queue(conn, bdm_code, scope=scope, query=q, filter_name=filter_name)
+
+
+@app.get("/api/my-day", response_model=c.MyDayResponse)
+def my_day(bdm_code: DemoBdmDep, conn: DbDep) -> c.MyDayResponse:
+    return get_my_day(conn, bdm_code)
+
+
+@app.put("/api/my-day/rules", response_model=c.MyDayResponse)
+def my_day_rules(
+    payload: c.RuleSettingsUpdate, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.MyDayResponse:
+    try:
+        return update_rule_settings(conn, bdm_code, payload)
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/my-day/plan", response_model=c.MyDayResponse)
+def my_day_add_to_plan(
+    payload: c.PlanAddRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.MyDayResponse:
+    try:
+        return add_to_plan(conn, bdm_code, payload.outlet_code)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.put("/api/my-day/plan/order", response_model=c.MyDayResponse)
+def my_day_reorder_plan(
+    payload: c.PlanOrderRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.MyDayResponse:
+    try:
+        return reorder_plan(conn, bdm_code, payload.outlet_codes)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/api/my-day/plan/{outlet_code}", response_model=c.MyDayResponse)
+def my_day_remove_from_plan(
+    outlet_code: str, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.MyDayResponse:
+    try:
+        return remove_from_plan(conn, bdm_code, outlet_code)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/my-day/suggestions/{outlet_code}/dismiss",
+    response_model=c.MyDayResponse,
+)
+def my_day_dismiss_suggestion(
+    outlet_code: str,
+    payload: c.DismissRequest,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+) -> c.MyDayResponse:
+    try:
+        return dismiss_suggestion(conn, bdm_code, outlet_code, payload)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete(
+    "/api/my-day/suggestions/{outlet_code}/dismiss",
+    response_model=c.MyDayResponse,
+)
+def my_day_restore_suggestion(
+    outlet_code: str, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.MyDayResponse:
+    try:
+        return restore_suggestion(conn, bdm_code, outlet_code)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/outlets/{outlet_code}", response_model=c.OutletBriefResponse)

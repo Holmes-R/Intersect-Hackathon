@@ -25,6 +25,7 @@ import {
   statusTone,
 } from "../utils";
 import { FollowUpCard } from "../components/FollowUpCard";
+import { SuggestionReasonList } from "../components/SuggestionReason";
 import {
   EmptyState,
   ErrorBlock,
@@ -206,7 +207,7 @@ export function OutletBriefPage({
                 follow-up for it. Switch to the outlet&apos;s territory BDM to view its brief.
               </p>
               <button type="button" className="btn btn-secondary btn-small" onClick={() => navigate("/today")}>
-                Back to today&apos;s queue
+                Back to My Day
               </button>
             </div>
           </div>
@@ -223,6 +224,17 @@ export function OutletBriefPage({
   const visibleHistory = showAllHistory ? data.historical_visits : data.historical_visits.slice(0, 5);
   const openFollowUpsHere = openCommitments;
   const completedFollowUpsHere = data.commitments.filter((item) => item.status === "done");
+  const openNewVisitIds = new Set(data.open_commitments_from_new_visits.map((item) => item.id));
+  const otherFollowUps = [
+    ...openCommitments.filter((item) => !openNewVisitIds.has(item.id)),
+    ...completedFollowUpsHere,
+  ];
+  const comparison = data.unit_comparison;
+  const maxComparisonUnits = Math.max(
+    comparison?.earlier_units ?? 0,
+    comparison?.later_units ?? 0,
+    1,
+  );
   const hasRawDiff =
     (outlet.town && outlet.town_raw.trim() && outlet.town.toLowerCase() !== outlet.town_raw.trim().toLowerCase()) ||
     (outlet.status && outlet.status_raw.trim() && outlet.status.toLowerCase() !== outlet.status_raw.trim().toLowerCase());
@@ -260,15 +272,58 @@ export function OutletBriefPage({
         </div>
         <h1>{outlet.display_name}</h1>
         <p>
-          {outlet.outlet_type} · {outlet.town ?? "Unassigned town"} · Owner: {outlet.owner_name || "not recorded"}
+          {outlet.outlet_type} · {outlet.town ?? "Unassigned town"}
         </p>
+        <div className="brief-contact-row">
+          <div>
+            <span className="basis-label">Owner</span>
+            <strong>{outlet.owner_name || "Not recorded"}</strong>
+          </div>
+          <div>
+            <span className="basis-label">Contact</span>
+            {outlet.phone_status === "valid" && outlet.phone ? (
+              <a href={`tel:${outlet.phone}`} className="brief-phone-link">
+                {outlet.phone}
+              </a>
+            ) : (
+              <span>{formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}</span>
+            )}
+          </div>
+        </div>
+        <div className="basis-grid brief-basis" aria-label="Dates and reporting period">
+          <div className="basis-item">
+            <span className="basis-label">Demo business date (planning clock)</span>
+            <strong>{formatShortDate(data.business_date)}</strong>
+            <span className="basis-note">
+              New visits and follow-up due dates use this demo date, not the wall clock.
+            </span>
+          </div>
+          <div className="basis-item">
+            <span className="basis-label">Reporting period for billing insights</span>
+            <strong>{data.reporting_period_label}</strong>
+            <span className="basis-note">
+              Latest dataset reporting month: {formatMonth(data.latest_reporting_month)}
+              {data.data_as_of ? ` · data as of ${formatShortDate(data.data_as_of)}` : ""}.
+            </span>
+          </div>
+        </div>
+        {data.business_date_notice && (
+          <details className="basis-details">
+            <summary>Date &amp; reporting period notice</summary>
+            <p>{data.business_date_notice}</p>
+          </details>
+        )}
         <div className="chip-row chip-row-hero">
           {outlet.status ? (
             <Pill tone={statusTone(outlet.status)}>{outlet.status}</Pill>
           ) : (
             <Pill tone="neutral">Status unknown</Pill>
           )}
-          <Pill tone="neutral">{formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}</Pill>
+          {outlet.phone_status !== "valid" && (
+            <Pill tone={outlet.phone_status === "missing" ? "warn" : "neutral"}>
+              {formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}
+            </Pill>
+          )}
           {outlet.possible_duplicate_of && (
             <Pill tone="warn">Possible duplicate of {outlet.possible_duplicate_of}</Pill>
           )}
@@ -277,6 +332,133 @@ export function OutletBriefPage({
           <div className="hero-callout">
             <AlertIcon width={17} height={17} />
             <span>{accessBasisLabel(data.access_basis)}</span>
+          </div>
+        )}
+      </section>
+
+      {data.suggestion_context && (
+        <section className="section" aria-labelledby="why-heading">
+          <SectionHeading
+            title="Why this outlet is suggested"
+            action={
+              data.suggestion_context.is_suggested ? (
+                <Pill tone={data.suggestion_context.is_reactivation ? "accent" : "info"}>
+                  {data.suggestion_context.is_reactivation ? "Reactivation" : "Follow-up"} ·{" "}
+                  {data.suggestion_context.priority_score} pts
+                </Pill>
+              ) : (
+                <Pill tone="neutral">No active rule</Pill>
+              )
+            }
+          />
+          <div className="card suggestion-context-card" id="why-heading">
+            <p className="muted small card-intro">
+              {data.suggestion_context.summary} Rules are deterministic and configurable in My Day —
+              not machine learning.{" "}
+              {data.suggestion_context.in_plan && "This outlet is in today’s plan. "}
+              {data.suggestion_context.dismissed &&
+                "This suggestion was dismissed by the BDM, so it is hidden from My Day suggestions. "}
+              <Link to="/today" className="text-link">
+                Adjust rules in My Day
+              </Link>
+              .
+            </p>
+            {data.suggestion_context.reasons.length > 0 ? (
+              <SuggestionReasonList reasons={data.suggestion_context.reasons} />
+            ) : (
+              <p className="muted small">
+                No active suggestion rule currently flags this outlet. The facts below are still shown
+                for the visit.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section className="section" aria-labelledby="latest-visit-heading">
+        <SectionHeading
+          title="Latest recorded visit"
+          action={<Pill tone="neutral">Recorded history · not verified attendance</Pill>}
+        />
+        {data.latest_recorded_visit ? (
+          <article className="card latest-visit-card" id="latest-visit-heading">
+            <div className="visit-head">
+              <div>
+                <span className="mono small muted">{data.latest_recorded_visit.visit_ref}</span>
+                <h3>{formatShortDate(data.latest_recorded_visit.visit_date)}</h3>
+              </div>
+              <Pill
+                tone={
+                  data.latest_recorded_visit.record_type === "historical_import"
+                    ? "neutral"
+                    : "accent"
+                }
+              >
+                {data.latest_recorded_visit.record_type === "historical_import"
+                  ? "Historical import"
+                  : "Demo app entry"}
+              </Pill>
+            </div>
+            <p className="latest-visit-source">
+              <strong>Source:</strong> {data.latest_recorded_visit.source_label}
+            </p>
+            <div className="visit-facts">
+              {data.latest_recorded_visit.check_in && (
+                <span>
+                  <strong>Check-in:</strong> {data.latest_recorded_visit.check_in}
+                </span>
+              )}
+              {data.latest_recorded_visit.duration_minutes !== null && (
+                <span>
+                  <strong>Duration:</strong> {data.latest_recorded_visit.duration_minutes} mins
+                </span>
+              )}
+              {data.latest_recorded_visit.purpose && (
+                <span>
+                  <strong>Purpose:</strong> {data.latest_recorded_visit.purpose}
+                </span>
+              )}
+            </div>
+            {data.latest_recorded_visit.remarks && (
+              <p className="visit-note">{data.latest_recorded_visit.remarks}</p>
+            )}
+            <p className="muted small">{data.latest_recorded_visit.note}</p>
+            <p className="muted small">
+              Latest by recorded visit date among stored visits for this outlet. Imported historical
+              records are self-reported log entries and are not proof of attendance.
+            </p>
+          </article>
+        ) : (
+          <EmptyState title="No recorded visit on file">
+            No imported historical visit or demo app visit is recorded for this outlet.
+          </EmptyState>
+        )}
+      </section>
+
+      <section className="section" aria-labelledby="new-commitments-heading">
+        <SectionHeading
+          title="Open commitments from new visits"
+          count={data.open_commitments_from_new_visits.length}
+        />
+        <p id="new-commitments-heading" className="muted small section-intro">
+          Open follow-ups created while logging a visit outcome in this demo app. They are separate
+          from imported historical visits and use the demo business calendar.
+        </p>
+        {data.open_commitments_from_new_visits.length === 0 ? (
+          <EmptyState title="No open commitments from new visits">
+            When you log a visit and add a promise or next step, it appears here with its due date.
+          </EmptyState>
+        ) : (
+          <div className="card-list">
+            {data.open_commitments_from_new_visits.map((item) => (
+              <FollowUpCard
+                key={item.id}
+                item={item}
+                businessDate={data.business_date}
+                onChanged={reload}
+                showOutletLink={false}
+              />
+            ))}
           </div>
         )}
       </section>
@@ -298,11 +480,107 @@ export function OutletBriefPage({
 
       <section className="section" aria-labelledby="billing-heading">
         <SectionHeading
-          title="Recorded billing"
-          action={<span className="muted small">Latest month: {formatMonth(billing.latest_reporting_month)}</span>}
+          title="Recorded billing & unit trend"
+          action={
+            <span className="muted small">
+              {data.reporting_period_label} · latest: {formatMonth(billing.latest_reporting_month)}
+            </span>
+          }
         />
         <div className="card">
           <InlineNotice tone="info">{billing.notice}</InlineNotice>
+
+          {comparison && (
+            <div className={`unit-compare unit-compare-${comparison.state}`} aria-label="Month-over-month unit comparison">
+              <div className="unit-compare-head">
+                <div>
+                  <span className="basis-label">Month-over-month recorded units</span>
+                  <strong>{comparison.headline}</strong>
+                </div>
+                <Pill
+                  tone={
+                    comparison.state === "decline" ||
+                    comparison.state === "not_comparable_missing_month" ||
+                    comparison.state === "not_comparable_zero_baseline"
+                      ? "warn"
+                      : comparison.state === "increase"
+                        ? "good"
+                        : "neutral"
+                  }
+                >
+                  {comparisonStateLabel(comparison.state)}
+                </Pill>
+              </div>
+              <p className="small">{comparison.explanation}</p>
+              {(comparison.earlier_units !== null || comparison.later_units !== null) && (
+                <div className="unit-compare-bars">
+                  <div className="unit-bar-row">
+                    <span className="unit-bar-month">{formatMonth(comparison.earlier_month)}</span>
+                    <span className="unit-bar-track" aria-hidden="true">
+                      <span
+                        className="unit-bar-fill unit-bar-earlier"
+                        style={{
+                          width: `${Math.round(((comparison.earlier_units ?? 0) / maxComparisonUnits) * 100)}%`,
+                        }}
+                      />
+                    </span>
+                    <strong>
+                      {comparison.earlier_units === null
+                        ? "No row"
+                        : `${formatCount(comparison.earlier_units)} units`}
+                    </strong>
+                  </div>
+                  <div className="unit-bar-row">
+                    <span className="unit-bar-month">{formatMonth(comparison.later_month)}</span>
+                    <span className="unit-bar-track" aria-hidden="true">
+                      <span
+                        className="unit-bar-fill unit-bar-later"
+                        style={{
+                          width: `${Math.round(((comparison.later_units ?? 0) / maxComparisonUnits) * 100)}%`,
+                        }}
+                      />
+                    </span>
+                    <strong>
+                      {comparison.later_units === null
+                        ? "No row"
+                        : `${formatCount(comparison.later_units)} units`}
+                    </strong>
+                  </div>
+                </div>
+              )}
+              {(comparison.unit_change !== null ||
+                comparison.change_pct !== null ||
+                comparison.decline_pct !== null) && (
+                <dl className="unit-compare-metrics">
+                  <div>
+                    <dt>Unit change</dt>
+                    <dd>
+                      {comparison.unit_change === null
+                        ? "Not comparable"
+                        : `${comparison.unit_change > 0 ? "+" : ""}${formatCount(comparison.unit_change)} units`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Change</dt>
+                    <dd>
+                      {comparison.change_pct === null
+                        ? "Undefined"
+                        : `${comparison.change_pct > 0 ? "+" : ""}${comparison.change_pct.toFixed(1)}%`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Decline</dt>
+                    <dd>
+                      {comparison.decline_pct === null
+                        ? "Not calculated"
+                        : `${comparison.decline_pct.toFixed(1)}%`}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
+          )}
+
           <div className="stat-grid" id="billing-heading">
             <div className="stat-tile">
               <span className="stat-tile-label">Total recorded value</span>
@@ -323,6 +601,12 @@ export function OutletBriefPage({
             </div>
           </div>
 
+          <h3 className="month-grid-title">
+            Six-month recorded units &amp; billing history{" "}
+            <span className="muted small">
+              ({billing.months.length} supplied reporting month{billing.months.length === 1 ? "" : "s"})
+            </span>
+          </h3>
           <div className="month-grid" aria-label="Monthly recorded billing">
             {billing.months.map((month) => (
               <div key={month.month} className={`month-tile month-${month.state}`}>
@@ -331,11 +615,16 @@ export function OutletBriefPage({
                   <span className="month-state">{billingStateLabel(month.state)}</span>
                 </div>
                 {month.state === "no_recorded_billing" ? (
-                  <span className="month-value muted">No row supplied</span>
+                  <>
+                    <span className="month-value muted">No recorded billing</span>
+                    <span className="muted small">No row supplied — not zero</span>
+                  </>
                 ) : (
                   <>
-                    <span className="month-value">{formatInr(month.value)}</span>
-                    <span className="muted small">{formatCount(month.units)} units</span>
+                    <span className="month-value">
+                      {formatCount(month.units)} unit{month.units === 1 ? "" : "s"}
+                    </span>
+                    <span className="muted small">{formatInr(month.value)} recorded value</span>
                   </>
                 )}
               </div>
@@ -470,9 +759,16 @@ export function OutletBriefPage({
         </div>
       </section>
 
-      {data.quality_flags.length > 0 && (
-        <section className="section" aria-labelledby="flags-heading">
-          <SectionHeading title="Data quality flags" count={data.quality_flags.length} />
+      <section className="section" aria-labelledby="flags-heading">
+        <SectionHeading title="Data quality and visit flags" count={data.quality_flags.length} />
+        {data.quality_flags.length === 0 ? (
+          <div className="card quality-clear-card" id="flags-heading">
+            <p className="muted small">
+              No data-quality flags apply to this outlet’s master record for this visit. Possible
+              duplicates are listed separately below when flagged.
+            </p>
+          </div>
+        ) : (
           <div className="card flag-card" id="flags-heading">
             {data.quality_flags.map((flag) => (
               <div className="flag-row" key={flag.code}>
@@ -486,8 +782,8 @@ export function OutletBriefPage({
               </div>
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {data.possible_duplicates.length > 0 && (
         <section className="section" aria-labelledby="dupes-heading">
@@ -697,27 +993,17 @@ export function OutletBriefPage({
         </div>
       </section>
 
-      <section className="section" aria-labelledby="followups-heading">
-        <SectionHeading
-          title="Follow-ups for this outlet"
-          count={openFollowUpsHere.length + completedFollowUpsHere.length}
-        />
-        {openFollowUpsHere.length === 0 && completedFollowUpsHere.length === 0 ? (
-          <EmptyState title="No follow-ups logged for this outlet">
-            Add a commitment when you log a visit so the next action is not forgotten.
-          </EmptyState>
-        ) : (
+      {otherFollowUps.length > 0 && (
+        <section className="section" aria-labelledby="followups-heading">
+          <SectionHeading
+            title="Other follow-ups & completed history"
+            count={otherFollowUps.length}
+          />
+          <p id="followups-heading" className="muted small section-intro">
+            Completed commitments and any open follow-ups not created from a new demo visit.
+          </p>
           <div className="card-list">
-            {openFollowUpsHere.map((item: CommitmentItem) => (
-              <FollowUpCard
-                key={item.id}
-                item={item}
-                businessDate={data.business_date}
-                onChanged={reload}
-                showOutletLink={false}
-              />
-            ))}
-            {completedFollowUpsHere.map((item: CommitmentItem) => (
+            {otherFollowUps.map((item: CommitmentItem) => (
               <FollowUpCard
                 key={item.id}
                 item={item}
@@ -727,8 +1013,8 @@ export function OutletBriefPage({
               />
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       <section className="section" aria-labelledby="app-visits-heading">
         <SectionHeading title="Demo app visits" count={data.app_visits.length} />
@@ -829,7 +1115,24 @@ export function OutletBriefPage({
 function BackLink() {
   return (
     <Link to="/today" className="back-link">
-      <BackIcon width={18} height={18} /> Today&apos;s queue
+      <BackIcon width={18} height={18} /> My Day
     </Link>
   );
+}
+
+function comparisonStateLabel(state: string): string {
+  switch (state) {
+    case "decline":
+      return "Decline";
+    case "increase":
+      return "Increase";
+    case "flat":
+      return "Unchanged";
+    case "not_comparable_missing_month":
+      return "Missing month · not comparable";
+    case "not_comparable_zero_baseline":
+      return "Zero baseline · not comparable";
+    default:
+      return state;
+  }
 }

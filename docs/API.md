@@ -24,6 +24,13 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `GET` | `/api/bootstrap` | none | App bootstrap: demo/data notices, derived dates, 12 BDM summaries, outcome tag options, dataset counts. |
 | `GET` | `/api/outlets` | `X-Demo-BDM` | Territory-scoped (or linked-inclusive) outlet queue with priority reasons. |
 | `GET` | `/api/outlets/{outlet_code}` | `X-Demo-BDM` | Outlet brief if the outlet is in the selected BDM's scope. |
+| `GET` | `/api/my-day` | `X-Demo-BDM` | My Day workspace: period context, rule info, saved plan, active suggestions, dismissed suggestions and accessible outlet picker. |
+| `PUT` | `/api/my-day/rules` | `X-Demo-BDM` | Save the selected BDM's rule thresholds and return the recalculated My Day response. |
+| `POST` | `/api/my-day/plan` | `X-Demo-BDM` | Add one accessible outlet to today's plan (idempotent). |
+| `PUT` | `/api/my-day/plan/order` | `X-Demo-BDM` | Persist a new order for all currently planned outlets. |
+| `DELETE` | `/api/my-day/plan/{outlet_code}` | `X-Demo-BDM` | Remove an outlet from today's plan and renumber positions. |
+| `POST` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Dismiss an active suggestion (BDM override) with an optional note. |
+| `DELETE` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Restore a previously dismissed suggestion. |
 | `GET` | `/api/follow-ups` | `X-Demo-BDM` | Open and recently completed follow-ups for the selected BDM. |
 | `POST` | `/api/visits` | `X-Demo-BDM` | Record a demo visit, optionally creating and/or resolving follow-ups in one transaction. |
 | `PATCH` | `/api/follow-ups/{id}` | `X-Demo-BDM` | Complete or reschedule one of the selected BDM's follow-ups. |
@@ -56,7 +63,12 @@ Errors: `401` missing/unknown demo BDM, `422` invalid query value.
 Response (`OutletBriefResponse`):
 
 - `outlet`: full master profile (raw and normalized values, flags, coordinates, territory status), `bdm` and `access_basis` (`territory` | `previously_visited` | `commitment_or_demo_visit`), `business_date`, `latest_reporting_month`.
+- `reporting_months[]`, `reporting_period_label`, `data_as_of`, `business_date_notice`: separate the dataset billing reporting period (latest six supplied months, e.g. `2026-02` … `2026-07`) from the demo business date / planning clock (`2026-08-01`).
 - `billing`: `latest_reporting_month`, `months[]` covering every supplied month with `state` = `recorded` | `explicit_zero` | `no_recorded_billing` (units/value `null` when no row), counts, totals, notice.
+- `unit_comparison`: month-over-month recorded units for the latest two supplied reporting months: `earlier_month`, `later_month`, `earlier_units`, `later_units`, `unit_change`, `change_pct`, `decline_pct`, `state` (`decline` | `increase` | `flat` | `not_comparable_missing_month` | `not_comparable_zero_baseline`), `headline`, `explanation`. For example OA0008 reports June 2026 51 units → July 2026 33 units, `decline_pct = 35.3`, state `decline`. Percentages are `null` when either row is missing or the earlier units are zero.
+- `latest_recorded_visit`: latest by recorded visit date across imported and demo records — `record_type` (`historical_import` | `demo_app`), `source_label`, `visit_ref`, `visit_date`, `self_reported: true`, `verified: false`, optional `check_in`, `duration_minutes`, `purpose`, `remarks`, and a note. Null when no visit is recorded.
+- `open_commitments_from_new_visits[]`: open follow-up commitments created from new demo app visits, shown separately from imported historical visits. Uses `CommitmentItem`.
+- `suggestion_context`: current My Day rule evaluation for this outlet — `is_suggested`, `in_plan`, `dismissed`, `priority_score`, `is_reactivation`, `reasons[]` (`SuggestionReason`), and a plain-language `summary`. `is_suggested` reflects whether any rule currently triggers, independent of plan/dismissal state; `in_plan` and `dismissed` explain how My Day currently treats it.
 - `commitments[]`: follow-ups for this BDM at this outlet (open first, then completed).
 - `historical_visits[]`: imported visits (`source = historical_import`, `verified = false`, `record_note`), newest first.
 - `app_visits[]`: demo app visits (`source = demo_app`), newest first.
@@ -65,6 +77,79 @@ Response (`OutletBriefResponse`):
 - `conversation_context[]`: deterministic, data-grounded prompt lines.
 
 Errors: `401` missing/unknown demo BDM; `404` outlet missing or outside the selected BDM's scope (the two cases are not distinguished in the status code; the message distinguishes them).
+
+### `GET /api/my-day`
+
+Returns the My Day planning workspace for the selected BDM. No query parameters.
+
+Response (`MyDayResponse`):
+
+- `bdm`, `business_date`, `business_date_notice`, `latest_reporting_month`, `reporting_months[]`, `reporting_period_label`, `data_as_of`: who/where and the separate demo planning clock vs dataset reporting period.
+- `planning_notice`: explicit statement that suggestions are deterministic rules (not machine learning) and that absence of billing rows is not zero.
+- `rule_info`: `settings` (current thresholds), `defaults`, `recent_months_effective`, `recent_window_months[]`, `prior_window_months[]`, `definitions[]` (`code`, `label`, `category`, `summary`, `effective_rule`, `points`, `data_note`) and `settings_note` (“not machine learning”).
+- `counts`: `territory_outlets`, `accessible_outlets`, `linked_outlets`, `planned_count`, `suggestion_count`, `reactivation_suggestion_count`, `follow_up_suggestion_count`, `dismissed_count`.
+- `plan[]` (`PlanItem`): ordered by `position`; each has `position`, `plan_date`, `source` (`suggested` | `manual`), `added_at`, `updated_at`, `outlet` (`OutletPickerItem`), `priority_score`, `is_reactivation`, and current `reasons[]` recalculated under current settings.
+- `suggestions[]` (`OutletSuggestion`): active suggestions not already in the plan or dismissed. Sorted reactivation first, then descending `priority_score`, then outlet code. Each has `outlet`, `priority_score`, `is_reactivation`, `has_follow_up`, `reasons[]` (`rule_code`, `rule_label`, `category` = `follow_up` | `reactivation`, `explanation`, `supporting_values[]` of `label`/`value`, `points`).
+- `dismissed_suggestions[]`: suggestions currently dismissed by this BDM (most recently dismissed first) with `dismissed_at` and optional `dismiss_note`.
+- `available_outlets[]` (`OutletPickerItem`): all outlets in the BDM's accessible scope, for manual plan adds. Items include outlet identity, normalized/raw town and status, phone, master status, `scope_basis`, recorded billing summary, last recorded visit and open follow-up counts.
+
+Rule settings defaults and limits: `follow_up_window_days` 7 (0–60), `recent_months` 3 (1–6), `decline_threshold_pct` 25 (1–100), `visit_gap_days` 30 (1–365), `valuable_top_pct` 25 (1–100). Settings, plan items and dismissals are persisted per BDM in SQLite and survive restarts and forced CSV re-imports.
+
+Errors: `401` missing/unknown demo BDM.
+
+### `PUT /api/my-day/rules`
+
+Request body (`RuleSettingsUpdate`): all five settings are required integers within the ranges above:
+
+```json
+{
+  "follow_up_window_days": 7,
+  "recent_months": 3,
+  "decline_threshold_pct": 25,
+  "visit_gap_days": 30,
+  "valuable_top_pct": 25
+}
+```
+
+Saves settings for the selected BDM, recalculates suggestions and returns the full `MyDayResponse`. Existing plan items and dismissals are unchanged.
+
+Errors: `401`; `422` missing/out-of-range value.
+
+### `POST /api/my-day/plan`
+
+Request body: `{"outlet_code": "OA0008"}`.
+
+Adds an accessible outlet to the plan for the current demo business date at the end of the plan. `source` is `suggested` if the outlet has an active rule reason at add time, otherwise `manual`. Adding an outlet already in the plan is idempotent. Returns the full `MyDayResponse`.
+
+Errors: `401`; `404` outlet not found or outside the selected BDM's accessible scope; `422` blank/missing outlet code.
+
+### `PUT /api/my-day/plan/order`
+
+Request body: `{"outlet_codes": ["OA0042", "OA0008"]}` (≤200 items).
+
+The list must contain every currently planned outlet exactly once (any order). Persists new positions (0-based) and returns the full `MyDayResponse`.
+
+Errors: `401`; `422` duplicate, missing or unknown outlet in the list.
+
+### `DELETE /api/my-day/plan/{outlet_code}`
+
+Removes the outlet from today's plan if present (no-op success when not planned) and renumbers remaining positions. Returns the full `MyDayResponse`. Removing a plan item does not dismiss the outlet; if it still has an active rule it reappears under `suggestions` (unless dismissed).
+
+Errors: `401`; `404` outlet outside the selected BDM's accessible scope.
+
+### `POST /api/my-day/suggestions/{outlet_code}/dismiss`
+
+Request body: `{"note": "Not today"}` — `note` is optional (≤300 chars, whitespace collapsed; `null`/blank treated as no note).
+
+Records a BDM override dismissal for this BDM + outlet. The outlet must currently trigger at least one active rule; it then moves from `suggestions` (or `dismissed_suggestions` if already dismissed, updating note/time) and is hidden from active suggestions. Returns the full `MyDayResponse`. `dismissed_at` is a system-clock audit timestamp.
+
+Errors: `401`; `404` outlet outside scope; `422` outlet has no active suggestion under current rules or note too long.
+
+### `DELETE /api/my-day/suggestions/{outlet_code}/dismiss`
+
+Removes the BDM's dismissal for the outlet (no-op success when not dismissed). If the outlet still triggers a rule and is not in the plan it reappears in `suggestions`. Returns the full `MyDayResponse`.
+
+Errors: `401`; `404` outlet outside the selected BDM's accessible scope.
 
 ### `GET /api/follow-ups`
 
@@ -134,6 +219,6 @@ No authentication; shared unscoped demo views with explicit notices.
 | --- | --- |
 | `200` / `201` | Success / created visit |
 | `401` | Missing or unknown `X-Demo-BDM` header on a scoped endpoint (demo auth notice in `detail`) |
-| `404` | Outlet outside the selected BDM's demo scope, or follow-up not owned by the selected BDM, or unknown code |
-| `422` | Domain rule violation (past due date, wrong outlet/BDM for a commitment, already-completed commitment, blank text) or request schema validation |
+| `404` | Outlet outside the selected BDM's demo scope, follow-up not owned by the selected BDM, or unknown code |
+| `422` | Domain rule violation (past due date, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings) or request schema validation |
 | `500` | Unexpected local database error (logged server-side; generic message returned) |

@@ -5,9 +5,11 @@ import type {
   FollowUpUpdateRequest,
   FollowUpsResponse,
   ManagerSummaryResponse,
+  MyDayResponse,
   OutletBriefResponse,
   QueueFilter,
   QueueResponse,
+  RuleSettings,
   Scope,
   VisitCreateRequest,
   VisitCreateResponse,
@@ -130,6 +132,35 @@ export const api = {
 
   outletBrief: (outletCode: string, signal?: AbortSignal) =>
     request<OutletBriefResponse>(`/outlets/${encodeURIComponent(outletCode)}`, { signal }),
+
+  myDay: (signal?: AbortSignal) => request<MyDayResponse>("/my-day", { signal }),
+
+  updateMyDayRules: (settings: RuleSettings) =>
+    request<MyDayResponse>("/my-day/rules", { method: "PUT", body: settings }),
+
+  addToMyDayPlan: (outletCode: string) =>
+    request<MyDayResponse>("/my-day/plan", { method: "POST", body: { outlet_code: outletCode } }),
+
+  reorderMyDayPlan: (outletCodes: string[]) =>
+    request<MyDayResponse>("/my-day/plan/order", {
+      method: "PUT",
+      body: { outlet_codes: outletCodes },
+    }),
+
+  removeFromMyDayPlan: (outletCode: string) =>
+    request<MyDayResponse>(`/my-day/plan/${encodeURIComponent(outletCode)}`, { method: "DELETE" }),
+
+  dismissMyDaySuggestion: (outletCode: string, note?: string) =>
+    request<MyDayResponse>(
+      `/my-day/suggestions/${encodeURIComponent(outletCode)}/dismiss`,
+      { method: "POST", body: { note: note?.trim() || null } },
+    ),
+
+  restoreMyDaySuggestion: (outletCode: string) =>
+    request<MyDayResponse>(
+      `/my-day/suggestions/${encodeURIComponent(outletCode)}/dismiss`,
+      { method: "DELETE" },
+    ),
 
   followUps: (signal?: AbortSignal) => request<FollowUpsResponse>("/follow-ups", { signal }),
 

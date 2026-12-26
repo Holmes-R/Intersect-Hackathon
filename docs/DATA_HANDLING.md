@@ -108,6 +108,7 @@ In the supplied dataset the latest run logs 32 issues, all expected: 9 missing o
 - **No debt calculation:** credit terms (“30 days”, “COD”, etc.) are displayed as terms only. No receivables/outstanding data exists, so nothing is combined with billing to compute amounts due.
 - **Master status is separate:** outlet master status (`Active`, `Dormant`, `Hold`, `Inactive`) is shown as master data and never derived from billing activity; billing activity is never derived from master status.
 - In this dataset 492 outlets have recorded billing rows and 328 have none (327 of those 328 have imported visits). The app explicitly tells the user that absence may mean no sales or missing records.
+- **Month-over-month units comparison:** compares the latest two supplied reporting months that form the end of the reporting period (in this dataset `2026-06` → `2026-07`). Both months must have a recorded billing row and the earlier month must have units > 0; otherwise the comparison returns `not_comparable_missing_month` or `not_comparable_zero_baseline` with a null percentage and an explicit explanation. Missing rows are never treated as zero and zero denominators never produce a percentage. For **OA0008**, June 2026 **51 units** → July 2026 **33 units** is a decline of **18 units = 35.3%** (`decline_pct = 35.3`, state `decline`). Unit change is recorded units only; it is not value change, demand forecasting or estimated lost revenue.
 
 ## 7. Visits: imported vs demo-recorded
 
@@ -115,22 +116,70 @@ In the supplied dataset the latest run logs 32 issues, all expected: 9 missing o
 - Observations in the supplied log (not corrected, only treated cautiously): repeated same BDM+outlet+date rows, many short-duration and overlapping intervals, some visits before onboarding or joining dates. These are imported as supplied and flagged where detectable.
 - `app_visits` stores new visits recorded in the app: `visit_ref` (`APP-00001`, …), selected BDM, outlet, demo business date, optional outcome tag, required outcome note and timestamp. These rows are never deleted or modified by the importer.
 - `commitments` stores follow-up actions with `commitment_ref` (`FU-00001`, …), description, due date, status (`open`/`done`), optional source visit and completion details. Creating a visit with new commitments and/or resolving existing commitments happens in a single SQLite transaction.
+- **Brief separation:** the outlet brief shows `latest_recorded_visit` (the latest by recorded visit date across imports and demo entries) with an explicit `record_type`, `self_reported = true`, `verified = false`, source label and date. Open commitments created from new demo visits (`open_commitments_from_new_visits`, linked to `app_visits`) are shown in their own section, distinct from imported historical visits and from other/completed commitments. Imported historical rows are never rewritten or presented as verified attendance.
 
 ## 8. Business date and “as of” data
 
 - `data_as_of` is computed from actual data: the later of the latest imported visit date and the month-end of the latest billing month (`2026-07-31`).
 - `business_date` defaults to `data_as_of + 1 day` → **2026-08-01**. This keeps “no visit in >30 days”, overdue follow-ups and due-today rules meaningful relative to the snapshot instead of the later wall-clock date. It is labelled “Demo business date” everywhere and can be overridden with `DEMO_BUSINESS_DATE=YYYY-MM-DD`.
-- New demo visits are dated with the current demo business date. Follow-up due dates / new commitments cannot be before it (API returns 422). No wall-clock time is used for business-date comparisons. Row `created_at` / `completed_at` values are actual system-clock audit timestamps and are labelled “system clock” in the UI so they are not confused with the demo business date.
+- New demo visits are dated with the current demo business date. Follow-up due dates / new commitments cannot be before it (API returns 422). No wall-clock time is used for business-date comparisons. Row `created_at` / `completed_at` / My Day `added_at` / `dismissed_at` values are actual system-clock audit timestamps and are labelled “system clock” in the UI so they are not confused with the demo business date.
+- **Historical vs demo business date in the outlet brief:** the brief labels the demo business date (planning clock, default `2026-08-01`) separately from the latest dataset reporting month (`2026-07`) and the six-month billing reporting period (`2026-02` – `2026-07`). Billing insights and the month-over-month comparison use only the dataset reporting period; they never shift with the demo business date. New visits and follow-up due dates use the demo business date.
+- **My Day plan date:** plan items are keyed by `(bdm_code, plan_date, outlet_code)` where `plan_date` is the demo business date. With the default fixed demo date the plan persists across restarts, reloads and forced re-imports. Overriding `DEMO_BUSINESS_DATE` opens a separate plan for that planning date while leaving earlier plan rows untouched.
 
 ## 9. Persistence and import lifecycle
 
 1. `docker compose up --build` starts `api`. Its command runs `python -m app.importer` then Uvicorn; FastAPI lifespan calls the importer again, which is a no-op when unchanged.
 2. `import_dataset` computes a SHA-256 over the four filenames and bytes. If `meta.dataset_hash` matches and master tables are populated and `--force` is not set, the import is skipped, preserving everything.
 3. A real import parses and normalizes all files in memory first, then inside one `BEGIN IMMEDIATE` transaction upserts `bdms` and `outlets`, replaces `billing_monthly` and `historical_visits`, inserts the new run + issues, and updates metadata (`dataset_hash`, timestamps, latest reporting month, latest visit date, data as-of).
-4. `app_visits` and `commitments` are never touched by import or startup. Demo identity selection lives in browser `localStorage` and is not security-sensitive.
+4. `app_visits`, `commitments` and the My Day tables (`my_day_plan_items`, `my_day_dismissals`, `my_day_rule_settings`) are never touched by import or startup. The importer replaces only source-owned tables, so plans, dismissals, rule thresholds and demo visits survive both ordinary restarts and forced re-imports. Demo identity selection lives in browser `localStorage` and is not security-sensitive.
 5. SQLite runs in WAL mode with foreign keys enabled, `busy_timeout`, and the DB file on the named volume `visit-companion_visit_data` at `/data/visit_companion.db`.
 
-## 10. Priority scoring details
+## 10. My Day planning: rules, plan, dismissals and override
+
+My Day is deterministic and rule-based; it uses no machine learning, predictions, lead scoring or generated revenue. Every suggestion carries machine-readable `reasons` with `rule_code`, `rule_label`, `category`, a plain-language `explanation`, `supporting_values[]` and the `points` contributed. The UI shows these reasons and supporting values, and the same rule output is reused for the “Why this outlet is suggested” block in the outlet brief.
+
+### Default thresholds and configurable settings
+
+Rule settings are saved per demo BDM in `my_day_rule_settings` (persisted in SQLite) and can be updated or restored to defaults from the My Day screen. Validation ranges are enforced by the API.
+
+| Setting | Default | Allowed range | Effect |
+| --- | ---: | ---: | --- |
+| `follow_up_window_days` | 7 | 0–60 | Open follow-ups due up to N days after the demo business date count as due; overdue items always count. |
+| `recent_months` | 3 | 1–6 | Number of latest supplied reporting months treated as the “recent” window. |
+| `decline_threshold_pct` | 25 | 1–100 | Minimum unit decline between the latest two comparable months to trigger `unit_decline`. |
+| `visit_gap_days` | 30 | 1–365 | Days before the demo business date beyond which a recorded visit counts as stale for `valuable_visit_gap`. |
+| `valuable_top_pct` | 25 | 1–100 | Top share of the BDM's territory by total recorded value used to define “historically valuable”. |
+
+The recent/prior windows are recalculated from the supplied reporting months: with `recent_months = 3` in this dataset, recent = `2026-05` … `2026-07` and prior = `2026-02` … `2026-04`. Windows are never zero-filled.
+
+### Scoped suggestion rules
+
+Candidates are the selected BDM's accessible outlets (territory outlets plus cross-territory outlets with a recorded visit, demo visit or follow-up for that BDM). The rules are:
+
+| Rule code | Category | Points | Triggers when |
+| --- | --- | --- | --- |
+| `follow_up_due` | Follow-up | 100 overdue · 80 due today · 60 due within window | An open follow-up commitment has a due date on or before the demo business date + `follow_up_window_days`. |
+| `billing_lapsed` | Reactivation | 70 | At least one recorded billing row exists in prior months, but none in the recent window. |
+| `unit_decline` | Reactivation | 75 | Latest two supplied reporting months both have a recorded row, earlier units > 0, and units fell by at least `decline_threshold_pct`. |
+| `valuable_visit_gap` | Reactivation | 70 never visited · 65 gap | Total recorded value is in the top `valuable_top_pct` of the territory, and there is no recorded visit within `visit_gap_days` (or no recorded visit at all). |
+| `no_billing_history` | Reactivation | 50 | No billing rows in any supplied reporting month. |
+
+- Points are summed into `priority_score`; every reason's explanation and supporting values state the actual values and thresholds used.
+- Missing billing rows are described as **no recorded billing** / absence of records, never as confirmed zero sales. `no_billing_history` is an investigation prompt, not a claim of zero demand.
+- Imported historical visits are self-reported records, never proof of attendance. `valuable_visit_gap` uses the later of the BDM's historical and demo visits only as “last recorded visit”.
+- No rule invents potential, recovery revenue, forecast units or debt. Credit terms are not used in any suggestion calculation.
+
+### Ordering, plan, override and persistence
+
+- **Plan:** `my_day_plan_items` stores `(bdm_code, plan_date, outlet_code, position, source, added_at, updated_at)` with `source = suggested` when added from a suggestion (outlet had at least one active reason at add time) or `manual` when added from the accessible-outlet picker. Plan cards preserve their order; `PUT /api/my-day/plan/order` must list each currently planned outlet exactly once (otherwise 422). Removing an outlet renormalises positions. Outlet code must be in the BDM's accessible scope (otherwise 404).
+- **Plan membership wins over dismissal:** an outlet in today's plan is returned in `plan`, not in `suggestions` or `dismissed_suggestions`, even if it was dismissed earlier. Suggestions exclude outlets already planned.
+- **Dismissals:** `my_day_dismissals` stores one row per `(bdm_code, outlet_code)` with an optional note and `dismissed_at` (system clock, labelled as such). A suggestion can be dismissed only while it has at least one active reason under current settings (otherwise 422). Dismissed suggestions remain visible in a separate restorable list; restoring deletes the row. Dismissals apply across dates for that BDM (the key is BDM + outlet, not plan date) and are labelled as a BDM override, not a data deletion.
+- **Ordering:** active suggestions are sorted reactivation opportunities first (`is_reactivation = true`), then by descending `priority_score`, then outlet code. Follow-up-only suggestions come after reactivation suggestions so active outlets with follow-ups do not crowd out reactivation opportunities. Within a card, reasons are sorted by points then fixed rule order.
+- **Manual add:** `available_outlets` contains every accessible outlet with search metadata so the BDM can override the rules and add a non-suggested outlet manually. The plan card labels it “Added manually by BDM”.
+- **Persistence:** plan items, dismissals and rule settings live in the SQLite database on the named volume. They survive page reloads, `docker compose restart`, `docker compose down` + `up` and forced CSV re-imports. Only removing the volume resets them. Changing thresholds recalculates suggestions from the same stored source data without modifying plans or dismissals.
+- **Reporting period vs demo clock:** My Day and the brief show the selected BDM's territory, the demo business date (planning clock, default `2026-08-01`) and the six-month billing reporting period (`2026-02` … `2026-07`, latest `2026-07`) separately. Billing insights and comparisons use the dataset reporting period only.
+
+## 11. Priority scoring details
 
 For the selected BDM, the queue scope is either:
 
@@ -162,7 +211,7 @@ Details:
 - Filter `follow_ups` matches the four follow-up codes; `billing_signals` matches the four billing codes; `visit_gap` matches `visit_gap`, `visit_never_recorded`, `high_value_visit_gap`; `duplicates` matches outlets with `possible_duplicate_of`; search matches code, name, normalized town, raw town, owner and type.
 - Scores are a transparent prioritisation aid, not a forecast, recommendation or performance measure.
 
-## 11. Access scope enforcement (demo)
+## 12. Access scope enforcement (demo)
 
 - Every scoped request requires the `X-Demo-BDM` header naming an existing BDM (`bdms` table). Missing/unknown values return `401` with the demo-auth notice.
 - `GET /api/outlets` only returns outlets in the selected scope for that BDM.
@@ -171,10 +220,12 @@ Details:
 - `PATCH /api/follow-ups/{id}` only finds commitments for the selected BDM; reschedule requires an open commitment and a due date ≥ business date; completing an already completed commitment is idempotent.
 - `GET /api/manager/summary` and `GET /api/data-quality` are shared, unscoped demo screens and say so. This is not production access control.
 
-## 12. Deliberate limitations
+## 13. Deliberate limitations
 
 - No authentication beyond the selector, no encryption at rest, no per-user audit log, no multi-tenant isolation.
-- No edit/delete endpoints for visits or commitments (only complete/reschedule follow-ups).
+- No edit/delete endpoints for visits or commitments (only complete/reschedule follow-ups; plan items can be removed/reordered and dismissed suggestions restored).
+- My Day suggestions are a transparent prioritisation aid only: no machine learning, forecasting, potential/recovery revenue estimation, route optimisation or automatic scheduling. Path/sequence optimisation of the ordered plan is not attempted.
+- My Day plan items and dismissed suggestions are not shown in the shared Manager view; the Manager screen remains territory totals and data quality only.
 - No receivables/outstanding calculation, no demand forecasting, no route optimisation, no maps/GPS, no external APIs or CDN assets.
 - No merging of suspected duplicates; no fuzzy record linkage beyond the documented high-confidence rule.
 - No live sync with the source CSVs; a changed dataset hash triggers an automatic re-import on the next startup, and `FORCE_REIMPORT=1` re-imports even when the hash is unchanged. User-entered demo data is preserved either way.

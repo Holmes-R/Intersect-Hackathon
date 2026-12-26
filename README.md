@@ -1,8 +1,8 @@
 # Visit Companion — BDM field app (hackathon prototype)
 
-A mobile-first **Business Development Manager (BDM) visit companion** for an Apple iPhone distributor in Tamil Nadu. It turns the four supplied CSVs into a territory-scoped daily visit queue with **explainable reasons**, outlet briefs, demo visit logging, follow-up commitments and a shared manager/data-quality view.
+A mobile-first **Business Development Manager (BDM) visit companion** for an Apple iPhone distributor in Tamil Nadu. It turns the four supplied CSVs into a territory-scoped daily visit plan with **explainable rule-based suggestions**, a full pre-visit outlet brief, demo visit logging, follow-up commitments and a shared manager/data-quality view.
 
-> **Demo prototype.** Authentication is simulated with a BDM selector; it is not production access control. Billing values are recorded sales, not outstanding debt. Historical visits are imported, self-reported records, not verified attendance.
+> **Demo prototype.** Authentication is simulated with a BDM selector; it is not production access control. Billing values are recorded sales, not outstanding debt. Historical visits are imported, self-reported records, not verified attendance. Suggestions are deterministic rules, not machine learning or forecasts.
 
 ## Run it (one command)
 
@@ -30,15 +30,15 @@ Then open **http://localhost:8080** and choose a demo BDM.
 | Force CSV re-import, preserving user data | `FORCE_REIMPORT=1 docker compose up -d` |
 | Override demo business date | `DEMO_BUSINESS_DATE=2026-08-10 docker compose up -d` |
 
-**Persistence:** SQLite lives in the named volume `visit-companion_visit_data` at `/data/visit_companion.db`. Ordinary `docker compose restart`, `docker compose down` followed by `up`, image rebuilds and unchanged startup imports never clear demo visits or follow-ups. Only removing the volume (for example `docker compose down -v`) resets them.
+**Persistence:** SQLite lives in the named volume `visit-companion_visit_data` at `/data/visit_companion.db`. Ordinary `docker compose restart`, `docker compose down` followed by `up`, image rebuilds and unchanged or forced CSV imports never clear the My Day plan/dismissals/rule settings, demo visits or follow-ups. Only removing the volume (for example `docker compose down -v`) resets them.
 
 ## What is in the app
 
 | Screen | What it does |
 | --- | --- |
 | **BDM picker** (`/select`) | Clearly labelled **demo authentication**. Lists the 12 BDMs with normalized territory, phone usability and joining date. Choice is kept in `localStorage` (`visit-companion.demo-bdm.v1`) and sent as the `X-Demo-BDM` header. |
-| **Today** (`/today`) | Territory-scoped queue for the selected BDM, sorted by explainable priority score. Toggle **My territory** vs **Include linked** (cross-territory outlets with your imported visits/follow-ups). Filters: Follow-ups, Billing signals, Visit gap, Suspected duplicates. Search by name, code, town, owner or type. Each card shows its score reasons with point values, recorded billing summary, last recorded visit and its source. |
-| **Outlet brief** (`/outlets/:code`) | Master profile (raw + normalized values), deterministic conversation context, recorded billing by month, follow-ups, demo-app visits, imported historical visits (clearly separated and marked unverified), data quality flags, possible duplicates, and a **Log visit outcome** form. The form records an outcome tag, note, new follow-up commitments and optionally resolves existing follow-ups in one transaction. |
+| **My Day** (`/today`) | Selected BDM and territory plus separate **demo business date** (planning clock) and **billing reporting period** (six supplied months, latest `2026-07`). Persistent, reorderable day plan (move up/down, remove, open brief) and transparent rule-based suggestions with plain-language reasons, supporting values and point scores. Search and filters (all / reactivation / follow-up / in plan), reactivation-first ordering, dismissed-suggestions panel with restore, manual search over all accessible outlets, and collapsible configurable rule thresholds with full rule definitions. |
+| **Outlet brief** (`/outlets/:code`) | Master profile (raw + normalized values), valid contact details, **Why this outlet is suggested** (current rule reasons, points, supporting values, plan/dismissal state), six-month recorded units & billing history, **month-over-month unit comparison** (OA0008: 51 → 33 units, −18 units / 35.3% decline; explicit “not comparable” for missing months or zero baseline), **latest recorded visit** clearly labelled historical/self-reported/not verified, **open commitments from new visits** shown separately, demo-app visits, imported historical visits, data quality flags, possible duplicates, and a **Log visit outcome** form. The form records an outcome tag, note, new follow-up commitments and optionally resolves existing follow-ups in one transaction. |
 | **Follow-ups** (`/follow-ups`) | Open commitments (overdue / due today / upcoming) and 25 most recent completed ones for the selected BDM. Complete with an optional note, or reschedule to a date on/after the demo business date. |
 | **Manager** (`/manager`) | Shared, **unscoped** demo screen: territory table (outlets, imported vs demo visits, open/overdue follow-ups), dataset counts, missing/unusable value counts, visible unassigned-outlet group, 23 flagged possible duplicates with evidence, and latest import issue log. |
 
@@ -49,6 +49,26 @@ Then open **http://localhost:8080** and choose a demo BDM.
 - A BDM can only complete, reschedule or resolve their own commitments, at the matching outlet.
 - `GET /api/manager/summary` and `GET /api/data-quality` are intentionally shared and not scoped to one BDM; they are labelled as a shared demo view.
 - There is **no password, token, session security, rate limiting or role enforcement**. Anyone can send any `X-Demo-BDM` value. Do not expose this demo to untrusted networks or put real personal data in it.
+
+## My Day: explainable, configurable planning
+
+My Day uses **deterministic rules, not machine learning**. Every suggestion lists its rule(s), plain-language explanation, supporting values and points; thresholds are saved per BDM and can be edited or restored to defaults on the screen.
+
+| Rule | Category | Points | Trigger (defaults) |
+| --- | --- | ---: | --- |
+| Follow-up commitments due | Follow-up | 100 overdue · 80 due today · 60 due within window | Open follow-up due within 7 days of the demo business date (overdue included). |
+| Previously billing, no recent record | Reactivation | 70 | Recorded billing in earlier months but no billing row in the recent 3 reporting months. |
+| Significant unit decline between comparable months | Reactivation | 75 | Recorded units fell ≥25% between the latest two supplied reporting months, both with recorded rows and earlier units > 0. |
+| Historically valuable, no recent recorded visit | Reactivation | 70 never visited · 65 gap | Total recorded value in the top 25% of the BDM's territory and no recorded visit for >30 days (or none on record). |
+| No billing history to investigate | Reactivation | 50 | No billing rows in any supplied reporting month — absence of records, never confirmed zero. |
+
+Configurable settings (with allowed ranges): follow-up window 7 days (0–60), recent months 3 (1–6), decline threshold 25% (1–100), visit gap 30 days (1–365), valuable top share 25% (1–100).
+
+- **Ordering:** reactivation suggestions are listed before follow-up-only suggestions so active follow-ups do not crowd out reactivation opportunities; within each group, higher points first. Search and filters narrow the list without changing scores.
+- **Plan and override:** add from suggestions or search all accessible outlets manually (labelled “Added manually by BDM”). Reorder with move up/down, remove any item, dismiss a suggestion (restorable in the Dismissed panel). Plan membership takes precedence over dismissal; removing a planned outlet returns it to suggestions if a rule still triggers.
+- **Persistence:** plan order, dismissals and rule settings are stored in SQLite on the named volume and survive reloads, restarts, `docker compose down`/`up` and forced re-imports.
+- **Data honesty:** a missing billing month is “no recorded billing”, never zero-filled; imported historical visits are self-reported records, never proof of attendance; no potential, recovery revenue or demand forecast is invented; credit terms never enter debt maths.
+- **Outlet brief regression check:** for **OA0008** (BDM012), the brief shows June 2026 **51 units** → July 2026 **33 units** = **−18 units / 35.3% decline**, latest recorded visit `V03223` on `2026-07-29` labelled imported historical / self-reported / unverified, and the same rule reason with supporting values.
 
 ## Repository layout
 
@@ -62,9 +82,9 @@ Then open **http://localhost:8080** and choose a demo BDM.
 │   │   ├── normalize.py        # Explicit normalizers (town, phone, dates, status, etc.)
 │   │   ├── importer.py         # Idempotent CSV → SQLite import + issue audit + CLI
 │   │   ├── contracts.py        # Pydantic request/response contracts (typed API)
-│   │   ├── service.py          # Scoped queries, explainable priority rules, mutations
+│   │   ├── service.py          # Scoped queries, My Day rule engine/brief, mutations
 │   │   └── main.py             # FastAPI app, demo-header dependency, routes
-│   ├── tests/                  # 55 pytest tests (normalization, import, API)
+│   ├── tests/                  # 61 pytest tests (normalization, import, API, My Day rules)
 │   ├── requirements.txt
 │   ├── requirements-dev.txt
 │   └── Dockerfile
@@ -73,12 +93,12 @@ Then open **http://localhost:8080** and choose a demo BDM.
 │   │   ├── types.ts            # TS mirrors of backend contracts
 │   │   ├── api.ts              # Fetch client (adds X-Demo-BDM, typed errors)
 │   │   ├── utils.ts            # Formatting/label helpers
-│   │   ├── components/         # Layout, outlet card, follow-up card, icons, states
-│   │   └── pages/              # Select, Today, Outlet brief, Follow-ups, Manager
+│   │   ├── components/         # Layout, SuggestionReason, follow-up/cards, icons, states
+│   │   └── pages/              # Select, My Day (Today), Outlet brief, Follow-ups, Manager
 │   ├── Dockerfile              # Node build → nginx runtime
 │   └── nginx.conf              # Static SPA + /api reverse proxy
 ├── docs/
-│   ├── DATA_HANDLING.md        # Normalization, import policy, scoring, assumptions
+│   ├── DATA_HANDLING.md        # Normalization, import policy, My Day rules, assumptions
 │   └── API.md                  # Endpoint reference
 ├── docker-compose.yml
 └── README.md
@@ -95,7 +115,7 @@ The supplied files are **never edited**; the read-only mount enforces this in Co
 | `billing-monthly.csv` | 2,142 | Replaced atomically on re-import, joined by `Outlet Code`. Unique `(outlet, month)`; conflicting duplicates keep the first row and are flagged; orphans/invalid rows skipped and flagged. |
 | `visit-log.csv` | 5,904 | Replaced atomically on re-import, joined by `BDM Code` + `Outlet Code` (names are not used for joining). Orphans/invalid dates/flags recorded. |
 
-- **Idempotent import:** A composite SHA-256 of the four files is stored in `meta`. On startup, an unchanged hash skips the import. `--force` re-imports into source-owned tables without touching `app_visits`, `commitments` or `import_runs` history. Re-importing the supplied data repeatedly yields identical source counts.
+- **Idempotent import:** A composite SHA-256 of the four files is stored in `meta`. On startup, an unchanged hash skips the import. `--force` re-imports into source-owned tables without touching `app_visits`, `commitments`, `my_day_plan_items`, `my_day_dismissals`, `my_day_rule_settings` or `import_runs` history. Re-importing the supplied data repeatedly yields identical source counts.
 - **Raw + normalized:** original strings (including phones as text) are kept beside normalized fields. Dates are parsed only from explicitly supported formats: `YYYY-MM-DD`, day-first `DD/MM/YYYY` (also `D/M/YYYY`), and `DD-Mon-YY(YY)` only for Outlets `Onboarded`. Ambiguous/invalid values are flagged, not guessed.
 - **Territory assumption:** outlets are assigned to a BDM by matching normalized outlet town to the BDM's normalized territory (40 raw spellings → 12 cities). There is no explicit outlet→BDM field in the source. Unmatched towns or towns claimed by multiple BDMs go to an explicit unassigned group and are excluded from BDM territory views. In the supplied data all 820 outlets map cleanly.
 - **Billing semantics:** a month with no billing row is shown as **“No recorded billing”** with null values, never filled with zero. Explicit `0 units / ₹0` rows are shown as **“Explicit zero”**. Billing is recorded sales and is not combined with credit terms to compute outstanding debt. Outlet master status is kept separate from billing activity.
@@ -129,13 +149,13 @@ Scores are transparent sums; there is no machine learning and no prediction. Eve
 
 | Check | Result |
 | --- | --- |
-| Backend test suite: `cd backend && python -m pytest -q` (after installing `requirements-dev.txt`) | **55 passed** — covers date parsing, town/phone/status/credit normalization, joins by code, orphans/conflicts, idempotent re-import, user-data preservation on forced re-import, API scoping, billing “no recorded billing” semantics, visit + follow-up lifecycle, persistence across restart, business-date override, manager/data-quality output. |
+| Backend test suite: `cd backend && python -m pytest -q` (after installing `requirements-dev.txt`) | **61 passed, 1 warning** (Starlette/httpx deprecation warning) — original 55 cover date parsing, town/phone/status/credit normalization, joins by code, orphans/conflicts, idempotent re-import, user-data preservation on forced re-import, API scoping, billing “no recorded billing” semantics, visit + follow-up lifecycle, persistence across restart, business-date override, manager/data-quality output; 6 new My Day tests cover rule triggering/reasons, OA0008 brief regression 51→33 / 35.3%, missing-month and zero-baseline comparisons, plan add/reorder/remove, dismiss/restore, rule settings validation/save/reset, plan persistence on forced re-import, and scoping errors. |
 | Frontend type-check + production build: `cd frontend && npm run build` | Passed (`tsc --noEmit` + Vite build). |
 | Clean Docker start: `docker compose down -v` then `docker compose up --build -d` | Both services healthy; startup import produced 12 BDMs, 820 outlets, 2,142 billing rows, 5,904 historical visits, 23 suspected duplicates, 32 issues; `/api/health` OK through nginx on `:8080`. |
-| Import idempotency | Second startup with unchanged data skips import (`Dataset unchanged; import skipped`); repeated forced import leaves identical source counts. |
-| Persistence & non-reset | Created a demo visit + follow-up through the nginx proxy, ran `docker compose restart`, forced re-import inside the container, and ran `docker compose down` + `up`: demo visit and follow-up remained; source counts stayed at 5,904 / 2,142. |
-| Dataset integrity | SHA-256 of all four files in `Dataset/` unchanged before and after implementation (hashes below). |
-| Browser flow (Playwright, 390×844 mobile + 1280×900 desktop spot-check) | `/` → select BDM008 → Today with Visit gap filter + search `OA0014` → brief → log demo visit with 2 follow-ups → Follow-ups complete + reschedule → Manager territories and data quality (23 duplicates, 32 issues) → deep-link reload kept the session and data → switched to BDM001 and confirmed `OA0014` shows the out-of-scope message. No page errors; the single console error was the expected `404` for the out-of-scope brief request. |
+| Import idempotency | Second startup with unchanged data skips import (`Dataset unchanged; import skipped`); forced `FORCE_REIMPORT=1` re-import ran again (`run_id: 2`, 5904 visits / 2142 billing rows unchanged). |
+| Persistence & non-reset | BDM012 plan (`OA0042`, `OA0008`, manual `OA0616` in order) survived `docker compose restart`, forced re-import, and `docker compose down` + `up`; source counts stayed 5,904 / 2,142. Earlier flow also verified demo visit + follow-up persistence across restart/forced reimport/down-up. |
+| Dataset integrity | SHA-256 of all four files in `Dataset/` unchanged (`sha256sum -c` all OK; hashes below). |
+| Browser flow (Playwright, 390×844 mobile + 1280×950 desktop, `new_e2e.js`) | Selected BDM012 Yuvaraj (Salem) → My Day shows demo date vs reporting period, 47 reactivation suggestions → search OA0008 confirms reasons + supporting values (Jun 51 → Jul 33, −18 units, 35.3%) → add to plan, add second outlet, reorder, reload → manual add `OA0616` labelled “Added manually by BDM” → dismiss `OA0207`, open Dismissed panel, restore → change decline threshold to 40% hides `OA0252`, restore defaults brings it back → reload keeps plan; OA0008 brief shows hero/contact/dates, “Why this outlet is suggested”, latest visit `V03223` labelled historical import/unverified, open-commitments-from-new-visits section, MoM comparison block and 6-month grid; OA0321 and OA0001 edge comparisons verified via API (`not_comparable_zero_baseline`, `not_comparable_missing_month`). **0 console errors, 0 page errors.** Earlier browser flow covered login-by-selector, visit logging, follow-ups, manager/data-quality and out-of-scope 404 handling; those areas are also covered by the automated test suite. |
 
 ### Dataset SHA-256 (must remain unchanged)
 
@@ -170,7 +190,8 @@ Run backend tests with `python -m pytest -q` from `backend/` (uses temporary dat
 
 - **Demo-only identity:** no real authentication, authorisation hardening, audit trail of who logged in, CSRF protection, or secrets management. Manager/data-quality endpoints are intentionally unscoped and public to the demo network.
 - **Single-node SQLite:** correct for this prototype and Docker volume persistence, not for concurrent multi-instance production use. Only one API process is run.
-- **Fixed snapshot & derived demo date:** the data ends 2026-07-31 while the calendar is later; the app uses the data-relative demo business date 2026-08-01 (labelled and overridable) rather than the wall clock. There is no live GPS, route optimisation, mapping or traffic data.
+- **Fixed snapshot & derived demo date:** the data ends 2026-07-31 while the calendar is later; the app uses the data-relative demo business date 2026-08-01 (labelled and overridable) rather than the wall clock. There is no live GPS, route optimisation, mapping or traffic data. My Day plan rows are keyed to the demo business date, so overriding `DEMO_BUSINESS_DATE` opens a separate plan for that date and leaves earlier plan rows stored.
+- **Rule-based planning only:** My Day suggestions are transparent threshold rules (not machine learning, lead scoring, demand forecasts or potential/recovery revenue estimates). Plan order is manual; the app does not compute an optimal route or visit sequence. Plan items and dismissals are not surfaced in the shared Manager view.
 - **No receivables / debt:** billing values are recorded sales and credit terms are plain terms; outstanding amounts, ageing and collections targets cannot be derived from the supplied files.
 - **Historical visit quality:** imported visits are self-reported and may contain same-day duplicates, overlapping intervals or implausible sequences (for example, many visits recorded within minutes). They are imported as supplied and labelled unverified; they are not proof of attendance.
 - **No automatic deduplication:** the 23 suspected duplicates stay as separate outlets; merging requires business confirmation. Master rows are upserted by code on re-import; codes removed from a future dataset would be retained to avoid breaking user-entered references (not applicable to the fixed supplied files).

@@ -228,6 +228,221 @@ class OutletProfile(BaseModel):
     duplicate_evidence: list[str]
 
 
+# ---------------------------------------------------------------------------
+# My Day planning, rule explanations and briefing context
+# ---------------------------------------------------------------------------
+
+RuleCode = Literal[
+    "follow_up_due",
+    "billing_lapsed",
+    "unit_decline",
+    "valuable_visit_gap",
+    "no_billing_history",
+]
+SuggestionCategory = Literal["follow_up", "reactivation"]
+UnitComparisonState = Literal[
+    "decline",
+    "increase",
+    "flat",
+    "not_comparable_missing_month",
+    "not_comparable_zero_baseline",
+]
+
+
+class EvidenceItem(BaseModel):
+    label: str
+    value: str
+
+
+class SuggestionReason(BaseModel):
+    rule_code: RuleCode
+    rule_label: str
+    category: SuggestionCategory
+    explanation: str
+    supporting_values: list[EvidenceItem]
+    points: int
+
+
+class RuleSettings(BaseModel):
+    follow_up_window_days: int = Field(default=7, ge=0, le=60)
+    recent_months: int = Field(default=3, ge=1, le=6)
+    decline_threshold_pct: int = Field(default=25, ge=1, le=100)
+    visit_gap_days: int = Field(default=30, ge=1, le=365)
+    valuable_top_pct: int = Field(default=25, ge=1, le=100)
+
+
+class RuleSettingsUpdate(BaseModel):
+    follow_up_window_days: int = Field(ge=0, le=60)
+    recent_months: int = Field(ge=1, le=6)
+    decline_threshold_pct: int = Field(ge=1, le=100)
+    visit_gap_days: int = Field(ge=1, le=365)
+    valuable_top_pct: int = Field(ge=1, le=100)
+
+
+class RuleDefinition(BaseModel):
+    code: RuleCode
+    label: str
+    category: SuggestionCategory
+    summary: str
+    effective_rule: str
+    points: str
+    data_note: str
+
+
+class RuleInfo(BaseModel):
+    settings: RuleSettings
+    defaults: RuleSettings
+    recent_months_effective: int
+    recent_window_months: list[str]
+    prior_window_months: list[str]
+    definitions: list[RuleDefinition]
+    settings_note: str
+
+
+class OutletPickerItem(BaseModel):
+    outlet_code: str
+    outlet_name: str
+    display_name: str
+    outlet_type: str
+    town: Optional[str]
+    town_raw: str
+    owner_name: str
+    phone: Optional[str]
+    phone_status: PhoneStatus
+    status: Optional[str]
+    status_raw: str
+    status_normalization: str
+    credit_terms: Optional[str]
+    territory_status: TerritoryStatus
+    scope_basis: Literal["territory", "previously_visited", "commitment_or_demo_visit"]
+    possible_duplicate_of: Optional[str]
+    recorded_billing: BillingSummary
+    last_recorded_visit_date: Optional[str]
+    last_visit_source: Optional[VisitSource]
+    open_follow_ups: int
+    overdue_follow_ups: int
+
+
+class OutletSuggestion(BaseModel):
+    outlet: OutletPickerItem
+    priority_score: int
+    is_reactivation: bool
+    has_follow_up: bool
+    reasons: list[SuggestionReason]
+    dismissed_at: Optional[str] = None
+    dismiss_note: Optional[str] = None
+
+
+class PlanItem(BaseModel):
+    position: int
+    plan_date: str
+    source: Literal["suggested", "manual"]
+    added_at: str
+    updated_at: str
+    outlet: OutletPickerItem
+    priority_score: int
+    is_reactivation: bool
+    reasons: list[SuggestionReason]
+
+
+class MyDayCounts(BaseModel):
+    territory_outlets: int
+    accessible_outlets: int
+    linked_outlets: int
+    planned_count: int
+    suggestion_count: int
+    reactivation_suggestion_count: int
+    follow_up_suggestion_count: int
+    dismissed_count: int
+
+
+class MyDayResponse(BaseModel):
+    bdm: BdmSummary
+    business_date: str
+    business_date_notice: str
+    latest_reporting_month: Optional[str]
+    reporting_months: list[str]
+    reporting_period_label: str
+    data_as_of: Optional[str]
+    planning_notice: str
+    rule_info: RuleInfo
+    counts: MyDayCounts
+    plan: list[PlanItem]
+    suggestions: list[OutletSuggestion]
+    dismissed_suggestions: list[OutletSuggestion]
+    available_outlets: list[OutletPickerItem]
+
+
+class PlanAddRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+
+    @field_validator("outlet_code")
+    @classmethod
+    def _strip_outlet_code(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Outlet code cannot be blank")
+        return cleaned
+
+
+class PlanOrderRequest(BaseModel):
+    outlet_codes: list[str] = Field(default_factory=list, max_length=200)
+
+    @field_validator("outlet_codes")
+    @classmethod
+    def _strip_order_codes(cls, values: list[str]) -> list[str]:
+        return [value.strip() for value in values]
+
+
+class DismissRequest(BaseModel):
+    note: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+
+class UnitComparison(BaseModel):
+    earlier_month: Optional[str]
+    later_month: Optional[str]
+    earlier_units: Optional[int]
+    later_units: Optional[int]
+    unit_change: Optional[int]
+    change_pct: Optional[float]
+    decline_pct: Optional[float]
+    state: UnitComparisonState
+    headline: str
+    explanation: str
+
+
+class LatestRecordedVisit(BaseModel):
+    record_type: Literal["historical_import", "demo_app"]
+    source_label: str
+    visit_ref: str
+    visit_date: str
+    self_reported: bool = True
+    verified: bool = False
+    check_in: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    purpose: Optional[str] = None
+    remarks: str = ""
+    note: str
+
+
+class SuggestionContext(BaseModel):
+    is_suggested: bool
+    in_plan: bool
+    dismissed: bool
+    priority_score: int
+    is_reactivation: bool
+    reasons: list[SuggestionReason]
+    summary: str
+
+
 class OutletBriefResponse(BaseModel):
     outlet: OutletProfile
     bdm: BdmSummary
@@ -241,6 +456,14 @@ class OutletBriefResponse(BaseModel):
     possible_duplicates: list[RelatedOutletItem]
     quality_flags: list[QualityFlag]
     conversation_context: list[str]
+    reporting_months: list[str] = Field(default_factory=list)
+    reporting_period_label: str = ""
+    data_as_of: Optional[str] = None
+    business_date_notice: str = ""
+    unit_comparison: Optional[UnitComparison] = None
+    latest_recorded_visit: Optional[LatestRecordedVisit] = None
+    open_commitments_from_new_visits: list[CommitmentItem] = Field(default_factory=list)
+    suggestion_context: Optional[SuggestionContext] = None
 
 
 class FollowUpsResponse(BaseModel):

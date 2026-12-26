@@ -871,6 +871,1169 @@ def _related_duplicates(
     return related
 
 
+# ---------------------------------------------------------------------------
+# My Day: explainable suggestions, daily plan, rule settings and dismissals
+# ---------------------------------------------------------------------------
+
+PLANNING_NOTICE = (
+    "My Day suggestions are transparent, configurable rules — not machine learning, "
+    "lead scoring or predicted potential. Billing rows are recorded sales, not receivables. "
+    "A missing billing row means no recorded billing, never confirmed zero. Historical visits "
+    "are imported, self-reported records, not proof of attendance. Plan changes, dismissals "
+    "and rule settings are saved in the demo database volume."
+)
+
+RULE_ORDER = {
+    "follow_up_due": 0,
+    "unit_decline": 1,
+    "billing_lapsed": 2,
+    "valuable_visit_gap": 3,
+    "no_billing_history": 4,
+}
+
+MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def _month_display(month: Optional[str]) -> str:
+    if not month:
+        return "not available"
+    try:
+        year, month_number = month.split("-")
+        return f"{MONTH_NAMES[int(month_number) - 1]} {year}"
+    except (ValueError, IndexError):
+        return month
+
+
+def _date_display(day: date) -> str:
+    return f"{day.day:02d} {MONTH_NAMES[day.month - 1][:3]} {day.year}"
+
+
+def _reporting_period_label(months: list[str]) -> str:
+    if not months:
+        return "No reporting period available"
+    if len(months) == 1:
+        return f"{_month_display(months[0])} (1 reporting month)"
+    return f"{_month_display(months[0])} – {_month_display(months[-1])} ({len(months)} reporting months)"
+
+
+def _business_date_notice(
+    conn: sqlite3.Connection, business_day: date, months: list[str]
+) -> str:
+    latest = months[-1] if months else None
+    data_as_of = get_meta(conn, "data_as_of") or "not recorded"
+    return (
+        f"Demo business date (clock): {business_day.isoformat()}. "
+        f"Billing insights use the supplied reporting period {_reporting_period_label(months)}; "
+        f"latest reporting month: {latest or 'not available'}; data as of: {data_as_of}. "
+        "New visits and follow-up due dates use the demo business date, not the wall clock."
+    )
+
+
+def _top_share_threshold(values: list[int], top_pct: int) -> Optional[int]:
+    positives = sorted(value for value in values if value > 0)
+    if not positives:
+        return None
+    if top_pct >= 100:
+        return positives[0]
+    index = int((1 - top_pct / 100.0) * (len(positives) - 1))
+    index = max(0, min(len(positives) - 1, index))
+    return positives[index]
+
+
+def _source_label(source: Optional[str]) -> str:
+    if source == "demo_app":
+        return "demo app entry"
+    if source == "historical_import":
+        return "historical import (self-reported)"
+    return "none recorded"
+
+
+def _unit_comparison(
+    billing_by_month: dict[str, sqlite3.Row], months: list[str]
+) -> c.UnitComparison:
+    if len(months) < 2:
+        return c.UnitComparison(
+            earlier_month=months[-1] if months else None,
+            later_month=None,
+            earlier_units=None,
+            later_units=None,
+            unit_change=None,
+            change_pct=None,
+            decline_pct=None,
+            state="not_comparable_missing_month",
+            headline="Not enough reporting months",
+            explanation=(
+                "At least two consecutive reporting months are needed for a month-over-month comparison."
+            ),
+        )
+
+    earlier_month, later_month = months[-2], months[-1]
+    earlier = billing_by_month.get(earlier_month)
+    later = billing_by_month.get(later_month)
+    if earlier is None or later is None:
+        missing = [month for month in (earlier_month, later_month) if month not in billing_by_month]
+        missing_labels = " and ".join(_month_display(month) for month in missing)
+        explanation = (
+            f"Not comparable: no billing row is recorded for {missing_labels}. A missing row means "
+            "no recorded billing, not zero, so no month-over-month percentage is calculated."
+        )
+        return c.UnitComparison(
+            earlier_month=earlier_month,
+            later_month=later_month,
+            earlier_units=int(earlier["units"]) if earlier is not None else None,
+            later_units=int(later["units"]) if later is not None else None,
+            unit_change=None,
+            change_pct=None,
+            decline_pct=None,
+            state="not_comparable_missing_month",
+            headline="Month-over-month comparison not available",
+            explanation=explanation,
+        )
+
+    earlier_units = int(earlier["units"])
+    later_units = int(later["units"])
+    earlier_label = _month_display(earlier_month)
+    later_label = _month_display(later_month)
+    if earlier_units == 0:
+        raw_change = later_units - earlier_units
+        change_text = (
+            f"The raw change is +{raw_change} units, but a percentage change is undefined."
+            if raw_change > 0
+            else "A percentage change is undefined."
+        )
+        return c.UnitComparison(
+            earlier_month=earlier_month,
+            later_month=later_month,
+            earlier_units=earlier_units,
+            later_units=later_units,
+            unit_change=raw_change,
+            change_pct=None,
+            decline_pct=None,
+            state="not_comparable_zero_baseline",
+            headline="Zero baseline — percentage change undefined",
+            explanation=(
+                f"Not comparable as a percentage: {earlier_label} recorded 0 units (zero denominator) "
+                f"and {later_label} recorded {later_units} units. {change_text}"
+            ),
+        )
+
+    change = later_units - earlier_units
+    change_pct = round(change * 100.0 / earlier_units, 1)
+    if later_units < earlier_units:
+        decline_pct = round((earlier_units - later_units) * 100.0 / earlier_units, 1)
+        return c.UnitComparison(
+            earlier_month=earlier_month,
+            later_month=later_month,
+            earlier_units=earlier_units,
+            later_units=later_units,
+            unit_change=change,
+            change_pct=change_pct,
+            decline_pct=decline_pct,
+            state="decline",
+            headline=f"Units down {decline_pct:.1f}% month over month",
+            explanation=(
+                f"Recorded units fell from {earlier_units} in {earlier_label} to {later_units} in "
+                f"{later_label} — down {earlier_units - later_units} units ({decline_pct:.1f}%)."
+            ),
+        )
+    if later_units > earlier_units:
+        return c.UnitComparison(
+            earlier_month=earlier_month,
+            later_month=later_month,
+            earlier_units=earlier_units,
+            later_units=later_units,
+            unit_change=change,
+            change_pct=change_pct,
+            decline_pct=0.0,
+            state="increase",
+            headline=f"Units up {abs(change_pct):.1f}% month over month",
+            explanation=(
+                f"Recorded units rose from {earlier_units} in {earlier_label} to {later_units} in "
+                f"{later_label} — up {later_units - earlier_units} units ({abs(change_pct):.1f}%)."
+            ),
+        )
+    return c.UnitComparison(
+        earlier_month=earlier_month,
+        later_month=later_month,
+        earlier_units=earlier_units,
+        later_units=later_units,
+        unit_change=0,
+        change_pct=0.0,
+        decline_pct=0.0,
+        state="flat",
+        headline="Units unchanged month over month",
+        explanation=(
+            f"Recorded units were unchanged at {earlier_units} in {earlier_label} and {later_label}."
+        ),
+    )
+
+
+def get_rule_settings(conn: sqlite3.Connection, bdm_code: str) -> c.RuleSettings:
+    row = conn.execute(
+        "SELECT settings_json FROM my_day_rule_settings WHERE bdm_code = ?", (bdm_code,)
+    ).fetchone()
+    if row is None:
+        return c.RuleSettings()
+    try:
+        return c.RuleSettings.model_validate_json(row["settings_json"])
+    except (ValueError, TypeError):
+        logger.warning("Ignoring unreadable My Day rule settings for %s", bdm_code)
+        return c.RuleSettings()
+
+
+def _build_planning_context(
+    conn: sqlite3.Connection, bdm_code: str, settings: c.RuleSettings
+) -> dict[str, Any]:
+    bdm_row = require_bdm(conn, bdm_code)
+    business_day = business_date(conn)
+    months, latest_month = reporting_months(conn)
+    months_set = set(months)
+
+    territory_codes = {
+        row["outlet_code"]
+        for row in conn.execute(
+            "SELECT outlet_code FROM outlets WHERE assigned_bdm_code = ?", (bdm_code,)
+        )
+    }
+    cross_codes = _cross_territory_codes(conn, bdm_code) - territory_codes
+    accessible_codes = territory_codes | cross_codes
+
+    all_outlets = {
+        row["outlet_code"]: row for row in conn.execute("SELECT * FROM outlets").fetchall()
+    }
+    billing_by_outlet: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in conn.execute(
+        "SELECT outlet_code, month, units, value FROM billing_monthly ORDER BY month"
+    ):
+        if row["outlet_code"] in accessible_codes and row["month"] in months_set:
+            billing_by_outlet[row["outlet_code"]].append(row)
+
+    hist_stats: dict[str, dict[str, Any]] = {}
+    for row in conn.execute(
+        "SELECT outlet_code, COUNT(*) AS n, MAX(visit_date) AS last_date "
+        "FROM historical_visits WHERE bdm_code = ? GROUP BY outlet_code",
+        (bdm_code,),
+    ):
+        hist_stats[row["outlet_code"]] = {
+            "count": int(row["n"]),
+            "last": row["last_date"],
+        }
+    app_stats: dict[str, dict[str, Any]] = {}
+    for row in conn.execute(
+        "SELECT outlet_code, COUNT(*) AS n, MAX(visit_date) AS last_date "
+        "FROM app_visits WHERE bdm_code = ? GROUP BY outlet_code",
+        (bdm_code,),
+    ):
+        app_stats[row["outlet_code"]] = {
+            "count": int(row["n"]),
+            "last": row["last_date"],
+        }
+
+    open_by_outlet: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for row in conn.execute(
+        "SELECT id, outlet_code, due_date, description, commitment_ref FROM commitments "
+        "WHERE bdm_code = ? AND status = 'open' ORDER BY due_date ASC, id ASC",
+        (bdm_code,),
+    ):
+        open_by_outlet[row["outlet_code"]].append(
+            {
+                "due_date": row["due_date"],
+                "description": row["description"],
+                "ref": row["commitment_ref"] or f"FU-{row['id']:05d}",
+            }
+        )
+
+    if months:
+        recent_count = max(1, min(settings.recent_months, len(months)))
+        recent_window = months[-recent_count:]
+        prior_window = months[:-recent_count]
+    else:
+        recent_window = []
+        prior_window = []
+
+    recorded_values = {
+        code: sum(int(row["value"]) for row in billing_by_outlet.get(code, []))
+        for code in accessible_codes
+    }
+    territory_values = [recorded_values.get(code, 0) for code in territory_codes]
+    valuable_threshold = _top_share_threshold(territory_values, settings.valuable_top_pct)
+    if valuable_threshold is None:
+        valuable_threshold = _top_share_threshold(
+            [recorded_values.get(code, 0) for code in accessible_codes],
+            settings.valuable_top_pct,
+        )
+
+    snapshots: dict[str, dict[str, Any]] = {}
+    for code in sorted(accessible_codes):
+        outlet_row = all_outlets.get(code)
+        if outlet_row is None:
+            continue
+        billing_rows = sorted(
+            billing_by_outlet.get(code, []), key=lambda row: row["month"]
+        )
+        by_month = {row["month"]: row for row in billing_rows}
+        summary = _summarize_billing(billing_rows)
+        hist_info = hist_stats.get(code, {"count": 0, "last": None})
+        app_info = app_stats.get(code, {"count": 0, "last": None})
+        hist_last = hist_info["last"]
+        app_last = app_info["last"]
+        candidates = [value for value in (hist_last, app_last) if value]
+        last_visit = max(candidates) if candidates else None
+        if last_visit is None:
+            last_visit_source = None
+        elif app_last and (not hist_last or app_last >= hist_last):
+            last_visit_source = "demo_app"
+        else:
+            last_visit_source = "historical_import"
+
+        if code in territory_codes:
+            scope_basis = "territory"
+        elif hist_info["count"] > 0:
+            scope_basis = "previously_visited"
+        else:
+            scope_basis = "commitment_or_demo_visit"
+
+        dues = open_by_outlet.get(code, [])
+        overdue_count = sum(
+            1
+            for item in dues
+            if date.fromisoformat(item["due_date"]) < business_day
+        )
+        snapshots[code] = {
+            "outlet_code": code,
+            "row": outlet_row,
+            "billing_rows": billing_rows,
+            "by_month": by_month,
+            "summary": summary,
+            "recorded_value": int(summary.total_value) if summary.total_value is not None else 0,
+            "unit_comparison": _unit_comparison(by_month, months),
+            "last_hist": hist_last,
+            "last_app": app_last,
+            "hist_count": hist_info["count"],
+            "app_count": app_info["count"],
+            "last_visit": last_visit,
+            "last_visit_source": last_visit_source,
+            "scope_basis": scope_basis,
+            "open_commitments": dues,
+            "overdue_count": overdue_count,
+        }
+
+    return {
+        "bdm_row": bdm_row,
+        "bdm": _bm_summary(bdm_row),
+        "business_day": business_day,
+        "months": months,
+        "latest_month": latest_month,
+        "recent_months": recent_window,
+        "prior_months": prior_window,
+        "territory_codes": territory_codes,
+        "cross_codes": cross_codes,
+        "accessible_codes": accessible_codes,
+        "snapshots": snapshots,
+        "valuable_threshold": valuable_threshold,
+        "settings": settings,
+    }
+
+
+def _picker_item(snapshot: dict[str, Any]) -> c.OutletPickerItem:
+    row = snapshot["row"]
+    return c.OutletPickerItem(
+        outlet_code=row["outlet_code"],
+        outlet_name=row["name"],
+        display_name=_display_name(row["name"], row["outlet_code"]),
+        outlet_type=row["outlet_type"],
+        town=row["town"],
+        town_raw=row["town_raw"],
+        owner_name=row["owner_name"],
+        phone=row["phone_normalized"],
+        phone_status=row["phone_status"],
+        status=row["status"],
+        status_raw=row["status_raw"],
+        status_normalization=row["status_normalization"],
+        credit_terms=row["credit_terms_normalized"],
+        territory_status=row["territory_status"],
+        scope_basis=snapshot["scope_basis"],
+        possible_duplicate_of=row["possible_duplicate_of"],
+        recorded_billing=snapshot["summary"],
+        last_recorded_visit_date=snapshot["last_visit"],
+        last_visit_source=snapshot["last_visit_source"],
+        open_follow_ups=len(snapshot["open_commitments"]),
+        overdue_follow_ups=snapshot["overdue_count"],
+    )
+
+
+def _outlet_reasons(
+    snapshot: dict[str, Any],
+    ctx: dict[str, Any],
+    settings: c.RuleSettings,
+) -> list[c.SuggestionReason]:
+    reasons: list[c.SuggestionReason] = []
+    row = snapshot["row"]
+    business_day: date = ctx["business_day"]
+    months: list[str] = ctx["months"]
+    recent_months: list[str] = ctx["recent_months"]
+    prior_months: list[str] = ctx["prior_months"]
+
+    # 1. Follow-up commitments due in the configured demo-calendar window.
+    dues = snapshot["open_commitments"]
+    if dues:
+        due_entries = [
+            (date.fromisoformat(item["due_date"]), item) for item in dues
+        ]
+        window_end = business_day + timedelta(days=settings.follow_up_window_days)
+        in_window = [(due, item) for due, item in due_entries if due <= window_end]
+        if in_window:
+            overdue = [(due, item) for due, item in in_window if due < business_day]
+            earliest_date, earliest_item = in_window[0]
+            description = earliest_item["description"]
+            if overdue:
+                points = 100
+                explanation = (
+                    f"{len(in_window)} open follow-up commitment(s) fall due by "
+                    f"{_date_display(window_end)}; {len(overdue)} already overdue. Earliest: "
+                    f"“{description}” was due {_date_display(earliest_date)}."
+                )
+            elif earliest_date == business_day:
+                points = 80
+                explanation = (
+                    f"Open follow-up commitment “{description}” is due today "
+                    f"({_date_display(earliest_date)}); {len(in_window)} due within the "
+                    f"{settings.follow_up_window_days}-day window."
+                )
+            else:
+                points = 60
+                explanation = (
+                    f"{len(in_window)} open follow-up commitment(s) are due by "
+                    f"{_date_display(window_end)}; earliest “{description}” is due "
+                    f"{_date_display(earliest_date)}."
+                )
+            reasons.append(
+                c.SuggestionReason(
+                    rule_code="follow_up_due",
+                    rule_label="Follow-up commitments due",
+                    category="follow_up",
+                    explanation=explanation,
+                    supporting_values=[
+                        c.EvidenceItem(
+                            label="Open follow-ups due/overdue in window",
+                            value=f"{len(in_window)} of {len(dues)} open",
+                        ),
+                        c.EvidenceItem(label="Overdue now", value=str(len(overdue))),
+                        c.EvidenceItem(
+                            label="Earliest due date", value=_date_display(earliest_date)
+                        ),
+                        c.EvidenceItem(
+                            label="Earliest commitment", value=description
+                        ),
+                        c.EvidenceItem(
+                            label="Window",
+                            value=(
+                                f"{settings.follow_up_window_days} days after demo business date "
+                                f"{_date_display(business_day)} (to {_date_display(window_end)})"
+                            ),
+                        ),
+                    ],
+                    points=points,
+                )
+            )
+
+    # 2. Previously billing, but no billing rows in the recent window.
+    if recent_months and prior_months:
+        by_month = snapshot["by_month"]
+        recent_present = [month for month in recent_months if month in by_month]
+        prior_present = [month for month in prior_months if month in by_month]
+        if prior_present and not recent_present:
+            last_month = max(prior_present)
+            last_row = by_month[last_month]
+            last_units = int(last_row["units"])
+            last_value = int(last_row["value"])
+            reasons.append(
+                c.SuggestionReason(
+                    rule_code="billing_lapsed",
+                    rule_label="Previously billing, no recent record",
+                    category="reactivation",
+                    explanation=(
+                        f"No billing row is recorded in {_month_display(recent_months[0])} to "
+                        f"{_month_display(recent_months[-1])} ({len(recent_months)} reporting months), "
+                        f"although earlier months have recorded billing. Last recorded month: "
+                        f"{_month_display(last_month)} ({last_units} units, {_inr(last_value)}). "
+                        "A missing row means no recorded billing, not confirmed zero."
+                    ),
+                    supporting_values=[
+                        c.EvidenceItem(
+                            label="Recent window",
+                            value=(
+                                f"{_month_display(recent_months[0])} – "
+                                f"{_month_display(recent_months[-1])} ({len(recent_months)} months)"
+                            ),
+                        ),
+                        c.EvidenceItem(
+                            label="Months recorded in window",
+                            value=f"0 of {len(recent_months)}",
+                        ),
+                        c.EvidenceItem(
+                            label="Prior months with recorded billing",
+                            value=f"{len(prior_present)} of {len(prior_months)}",
+                        ),
+                        c.EvidenceItem(
+                            label="Last recorded month", value=_month_display(last_month)
+                        ),
+                        c.EvidenceItem(
+                            label="Last recorded units", value=f"{last_units} units"
+                        ),
+                        c.EvidenceItem(
+                            label="Last recorded value", value=_inr(last_value)
+                        ),
+                        c.EvidenceItem(
+                            label="Interpretation",
+                            value="No row supplied — not confirmed zero sales.",
+                        ),
+                    ],
+                    points=70,
+                )
+            )
+
+    # 3. Significant unit decline between comparable adjacent reporting months.
+    comparison = snapshot["unit_comparison"]
+    if (
+        comparison.state == "decline"
+        and comparison.decline_pct is not None
+        and comparison.decline_pct >= settings.decline_threshold_pct
+    ):
+        earlier_units = comparison.earlier_units or 0
+        later_units = comparison.later_units or 0
+        reasons.append(
+            c.SuggestionReason(
+                rule_code="unit_decline",
+                rule_label="Significant unit decline between comparable months",
+                category="reactivation",
+                explanation=(
+                    f"{comparison.explanation} This meets the configured "
+                    f"{settings.decline_threshold_pct}% decline threshold."
+                ),
+                supporting_values=[
+                    c.EvidenceItem(
+                        label="Earlier month",
+                        value=(
+                            f"{_month_display(comparison.earlier_month)}: "
+                            f"{earlier_units} units recorded"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Latest month",
+                        value=(
+                            f"{_month_display(comparison.later_month)}: "
+                            f"{later_units} units recorded"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Unit change",
+                        value=f"-{earlier_units - later_units} units",
+                    ),
+                    c.EvidenceItem(
+                        label="Unit decline", value=f"{comparison.decline_pct:.1f}%"
+                    ),
+                    c.EvidenceItem(
+                        label="Decline threshold",
+                        value=f">= {settings.decline_threshold_pct}%",
+                    ),
+                    c.EvidenceItem(
+                        label="Comparison basis",
+                        value="Adjacent reporting months with a recorded row in both; earlier units > 0",
+                    ),
+                ],
+                points=75,
+            )
+        )
+
+    # 4. Historically valuable by recorded billing, with no recent recorded visit.
+    threshold = ctx["valuable_threshold"]
+    total_value = snapshot["recorded_value"]
+    last_visit = snapshot["last_visit"]
+    last_source = snapshot["last_visit_source"]
+    days_since: Optional[int] = None
+    if last_visit:
+        days_since = max(0, (business_day - date.fromisoformat(last_visit)).days)
+    gap_days = settings.visit_gap_days
+    if (
+        threshold is not None
+        and total_value > 0
+        and total_value >= threshold
+        and (last_visit is None or (days_since is not None and days_since > gap_days))
+    ):
+        if last_visit is None:
+            visit_sentence = "No recorded visit is on file for you at this outlet."
+            last_visit_text = "None recorded"
+            days_text = "No recorded visit on file"
+            points = 70
+        else:
+            visit_sentence = (
+                f"Last recorded visit was {_date_display(date.fromisoformat(last_visit))} "
+                f"({_source_label(last_source)}), {days_since} days before the demo business date."
+            )
+            last_visit_text = (
+                f"{_date_display(date.fromisoformat(last_visit))} · "
+                f"{_source_label(last_source)}"
+            )
+            days_text = str(days_since)
+            points = 65
+        reasons.append(
+            c.SuggestionReason(
+                rule_code="valuable_visit_gap",
+                rule_label="Historically valuable, no recent recorded visit",
+                category="reactivation",
+                explanation=(
+                    f"Historically valuable by recorded billing: {_inr(total_value)} across "
+                    f"{snapshot['summary'].recorded_month_count} recorded month(s), in the top "
+                    f"{settings.valuable_top_pct}% of your territory (threshold "
+                    f"{_inr(threshold)}). {visit_sentence} No recorded visit falls within the last "
+                    f"{gap_days} days. Historical visits are self-reported records, not verified "
+                    "attendance."
+                ),
+                supporting_values=[
+                    c.EvidenceItem(
+                        label="Total recorded value (supplied months)",
+                        value=_inr(total_value),
+                    ),
+                    c.EvidenceItem(
+                        label="Recorded billing months",
+                        value=f"{snapshot['summary'].recorded_month_count} of {len(months)}",
+                    ),
+                    c.EvidenceItem(
+                        label="Valuable threshold",
+                        value=(
+                            f"Top {settings.valuable_top_pct}% of territory "
+                            f"(>= {_inr(threshold)})"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Last recorded visit", value=last_visit_text
+                    ),
+                    c.EvidenceItem(
+                        label="Days since last recorded visit", value=days_text
+                    ),
+                    c.EvidenceItem(
+                        label="Visit-gap threshold",
+                        value=(
+                            f"> {gap_days} days before demo business date "
+                            f"{_date_display(business_day)}"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Record caveat",
+                        value="Imported historical visits are self-reported records, not verified attendance.",
+                    ),
+                ],
+                points=points,
+            )
+        )
+
+    # 5. No billing history to investigate (absence of rows, not confirmed zero).
+    if not snapshot["billing_rows"] and months:
+        last_visit_text = (
+            f"{_date_display(date.fromisoformat(snapshot['last_visit']))} · "
+            f"{_source_label(snapshot['last_visit_source'])}"
+            if snapshot["last_visit"]
+            else "None recorded"
+        )
+        reasons.append(
+            c.SuggestionReason(
+                rule_code="no_billing_history",
+                rule_label="No billing history to investigate",
+                category="reactivation",
+                explanation=(
+                    f"No billing rows are recorded in {_month_display(months[0])} to "
+                    f"{_month_display(months[-1])} (0 of {len(months)} reporting months). This is "
+                    "absence of recorded billing, not confirmed zero sales; investigate whether "
+                    "records are missing or the outlet is inactive."
+                ),
+                supporting_values=[
+                    c.EvidenceItem(
+                        label="Recorded billing rows",
+                        value=f"0 of {len(months)} months",
+                    ),
+                    c.EvidenceItem(
+                        label="Reporting period", value=_reporting_period_label(months)
+                    ),
+                    c.EvidenceItem(
+                        label="Recorded visits on file",
+                        value=(
+                            f"{snapshot['hist_count']} historical import(s), "
+                            f"{snapshot['app_count']} demo app entry/entries"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Latest recorded visit", value=last_visit_text
+                    ),
+                    c.EvidenceItem(
+                        label="Master status",
+                        value=(
+                            f"{row['status'] or 'Unknown'} (separate from billing activity)"
+                        ),
+                    ),
+                    c.EvidenceItem(
+                        label="Interpretation",
+                        value="No row supplied — absence of records, not confirmed zero sales.",
+                    ),
+                ],
+                points=50,
+            )
+        )
+
+    reasons.sort(key=lambda reason: (-reason.points, RULE_ORDER.get(reason.rule_code, 99)))
+    return reasons
+
+
+def _rule_info(ctx: dict[str, Any], settings: c.RuleSettings) -> c.RuleInfo:
+    months: list[str] = ctx["months"]
+    recent_months: list[str] = ctx["recent_months"]
+    prior_months: list[str] = ctx["prior_months"]
+    business_day: date = ctx["business_day"]
+    window_end = business_day + timedelta(days=settings.follow_up_window_days)
+    threshold = ctx["valuable_threshold"]
+
+    if recent_months:
+        recent_text = (
+            f"Last {len(recent_months)} reporting month(s): "
+            f"{_month_display(recent_months[0])} – {_month_display(recent_months[-1])}"
+        )
+    else:
+        recent_text = "No reporting months are available."
+    if prior_months:
+        prior_text = (
+            f"Earlier months in the reporting period: {_month_display(prior_months[0])} – "
+            f"{_month_display(prior_months[-1])} ({len(prior_months)} month(s))."
+        )
+    else:
+        prior_text = "There is no earlier reporting month, so the lapsed-billing rule cannot trigger."
+    if len(months) >= 2:
+        earlier = _month_display(months[-2])
+        later = _month_display(months[-1])
+        decline_text = (
+            f"Compares {earlier} with {later}; both must have a recorded billing row, earlier "
+            f"units must be greater than 0, and the unit decline must be at least "
+            f"{settings.decline_threshold_pct}%. Missing months and zero baselines are not "
+            "comparable and are skipped."
+        )
+    else:
+        decline_text = (
+            "Needs two consecutive reporting months with recorded rows; there are not enough "
+            "months in this dataset to compare."
+        )
+    if threshold is not None:
+        valuable_text = (
+            f"Total recorded value across all supplied months in the top {settings.valuable_top_pct}% "
+            f"of your territory (threshold {_inr(threshold)}), with no recorded visit in more than "
+            f"{settings.visit_gap_days} days before the demo business date {_date_display(business_day)}."
+        )
+    else:
+        valuable_text = (
+            f"Needs recorded billing value in your territory to calculate the top "
+            f"{settings.valuable_top_pct}% threshold; none is available."
+        )
+    if months:
+        no_billing_text = (
+            f"No billing row in any of the {len(months)} reporting month(s) "
+            f"({_month_display(months[0])} – {_month_display(months[-1])}); treated as no recorded "
+            "billing to investigate, never as confirmed zero."
+        )
+    else:
+        no_billing_text = "No reporting months are available."
+
+    definitions = [
+        c.RuleDefinition(
+            code="follow_up_due",
+            label="Follow-up commitments due",
+            category="follow_up",
+            summary=(
+                "Open follow-up commitments dated in the due window on the demo business calendar."
+            ),
+            effective_rule=(
+                f"Open follow-ups due on or before {_date_display(window_end)} "
+                f"({settings.follow_up_window_days} days after demo business date "
+                f"{_date_display(business_day)}). Overdue commitments stay included."
+            ),
+            points="100 overdue · 80 due today · 60 due within window",
+            data_note="Follow-up due dates are demo-calendar commitments, not historical visit records.",
+        ),
+        c.RuleDefinition(
+            code="billing_lapsed",
+            label="Previously billing, no recent record",
+            category="reactivation",
+            summary=(
+                "At least one recorded billing row in earlier months, but no billing row in the recent window."
+            ),
+            effective_rule=f"{recent_text}. {prior_text}",
+            points="70",
+            data_note="No row supplied is no recorded billing, not confirmed zero sales or debt.",
+        ),
+        c.RuleDefinition(
+            code="unit_decline",
+            label="Significant unit decline between comparable months",
+            category="reactivation",
+            summary=(
+                "Recorded units fell by at least the threshold between the latest two reporting months."
+            ),
+            effective_rule=decline_text,
+            points="75",
+            data_note="Uses recorded units only, not value or estimated potential.",
+        ),
+        c.RuleDefinition(
+            code="valuable_visit_gap",
+            label="Historically valuable, no recent recorded visit",
+            category="reactivation",
+            summary=(
+                "High recorded billing history relative to the territory, with no recorded visit for more than the gap threshold."
+            ),
+            effective_rule=valuable_text,
+            points="70 never visited · 65 gap",
+            data_note=(
+                "Historical visits are imported, self-reported records; they are not proof of attendance. "
+                "No future potential or recovery revenue is estimated."
+            ),
+        ),
+        c.RuleDefinition(
+            code="no_billing_history",
+            label="No billing history to investigate",
+            category="reactivation",
+            summary="No recorded billing rows in the reporting period; investigate whether records are missing.",
+            effective_rule=no_billing_text,
+            points="50",
+            data_note="Absence of a billing row may mean no sales or missing records; it is not filled as zero.",
+        ),
+    ]
+    return c.RuleInfo(
+        settings=settings,
+        defaults=c.RuleSettings(),
+        recent_months_effective=len(recent_months),
+        recent_window_months=recent_months,
+        prior_window_months=prior_months,
+        definitions=definitions,
+        settings_note=(
+            "Thresholds are saved per demo BDM in the demo database. These are deterministic, "
+            "explainable rules — not machine learning, lead scoring or generated outlet "
+            "potential. Outlets with no recorded billing are never filled as zero. Reactivation "
+            "suggestions are listed before follow-up-only suggestions so active outlets do not "
+            "crowd them out."
+        ),
+    )
+
+
+def _suggestion_from_snapshot(
+    snapshot: dict[str, Any],
+    ctx: dict[str, Any],
+    settings: c.RuleSettings,
+    *,
+    reasons: Optional[list[c.SuggestionReason]] = None,
+    dismiss_row: Optional[sqlite3.Row] = None,
+) -> c.OutletSuggestion:
+    if reasons is None:
+        reasons = _outlet_reasons(snapshot, ctx, settings)
+    return c.OutletSuggestion(
+        outlet=_picker_item(snapshot),
+        priority_score=sum(reason.points for reason in reasons),
+        is_reactivation=any(reason.category == "reactivation" for reason in reasons),
+        has_follow_up=any(reason.category == "follow_up" for reason in reasons),
+        reasons=reasons,
+        dismissed_at=dismiss_row["dismissed_at"] if dismiss_row is not None else None,
+        dismiss_note=dismiss_row["note"] if dismiss_row is not None else None,
+    )
+
+
+def get_my_day(conn: sqlite3.Connection, bdm_code: str) -> c.MyDayResponse:
+    bdm_row = require_bdm(conn, bdm_code)
+    settings = get_rule_settings(conn, bdm_code)
+    ctx = _build_planning_context(conn, bdm_code, settings)
+    business_day: date = ctx["business_day"]
+    plan_date = business_day.isoformat()
+    snapshots: dict[str, dict[str, Any]] = ctx["snapshots"]
+
+    evaluated: dict[str, list[c.SuggestionReason]] = {}
+    for code, snapshot in snapshots.items():
+        reasons = _outlet_reasons(snapshot, ctx, settings)
+        if reasons:
+            evaluated[code] = reasons
+
+    plan_rows = conn.execute(
+        "SELECT * FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? "
+        "ORDER BY position ASC, added_at ASC, outlet_code ASC",
+        (bdm_code, plan_date),
+    ).fetchall()
+    plan_codes = {row["outlet_code"] for row in plan_rows}
+    dismiss_rows = {
+        row["outlet_code"]: row
+        for row in conn.execute(
+            "SELECT outlet_code, note, dismissed_at FROM my_day_dismissals WHERE bdm_code = ?",
+            (bdm_code,),
+        )
+    }
+
+    plan_items: list[c.PlanItem] = []
+    for row in plan_rows:
+        snapshot = snapshots.get(row["outlet_code"])
+        if snapshot is None:
+            continue
+        reasons = evaluated.get(row["outlet_code"], [])
+        plan_items.append(
+            c.PlanItem(
+                position=int(row["position"]),
+                plan_date=row["plan_date"],
+                source=row["source"],
+                added_at=row["added_at"],
+                updated_at=row["updated_at"],
+                outlet=_picker_item(snapshot),
+                priority_score=sum(reason.points for reason in reasons),
+                is_reactivation=any(reason.category == "reactivation" for reason in reasons),
+                reasons=reasons,
+            )
+        )
+
+    suggestions: list[c.OutletSuggestion] = []
+    dismissed_suggestions: list[c.OutletSuggestion] = []
+    for code in sorted(evaluated):
+        if code in plan_codes:
+            continue
+        reasons = evaluated[code]
+        snapshot = snapshots[code]
+        if code in dismiss_rows:
+            dismissed_suggestions.append(
+                _suggestion_from_snapshot(
+                    snapshot,
+                    ctx,
+                    settings,
+                    reasons=reasons,
+                    dismiss_row=dismiss_rows[code],
+                )
+            )
+        else:
+            suggestions.append(
+                _suggestion_from_snapshot(
+                    snapshot, ctx, settings, reasons=reasons
+                )
+            )
+
+    # Reactivation opportunities come first so active follow-ups do not dominate the list.
+    suggestions.sort(
+        key=lambda item: (
+            0 if item.is_reactivation else 1,
+            -item.priority_score,
+            item.outlet.outlet_code,
+        )
+    )
+    dismissed_suggestions.sort(
+        key=lambda item: (item.dismissed_at or "", item.outlet.outlet_code),
+        reverse=True,
+    )
+
+    available_outlets = [
+        _picker_item(snapshots[code])
+        for code in sorted(
+            snapshots,
+            key=lambda code: (
+                (snapshots[code]["row"]["name"] or "").casefold(),
+                code,
+            ),
+        )
+    ]
+    territory_in_scope = len(ctx["territory_codes"] & set(snapshots))
+    counts = c.MyDayCounts(
+        territory_outlets=territory_in_scope,
+        accessible_outlets=len(snapshots),
+        linked_outlets=len(snapshots) - territory_in_scope,
+        planned_count=len(plan_items),
+        suggestion_count=len(suggestions),
+        reactivation_suggestion_count=sum(
+            1 for item in suggestions if item.is_reactivation
+        ),
+        follow_up_suggestion_count=sum(
+            1 for item in suggestions if item.has_follow_up
+        ),
+        dismissed_count=len(dismissed_suggestions),
+    )
+
+    return c.MyDayResponse(
+        bdm=_bm_summary(bdm_row),
+        business_date=plan_date,
+        business_date_notice=_business_date_notice(conn, business_day, ctx["months"]),
+        latest_reporting_month=ctx["latest_month"],
+        reporting_months=ctx["months"],
+        reporting_period_label=_reporting_period_label(ctx["months"]),
+        data_as_of=get_meta(conn, "data_as_of") or None,
+        planning_notice=PLANNING_NOTICE,
+        rule_info=_rule_info(ctx, settings),
+        counts=counts,
+        plan=plan_items,
+        suggestions=suggestions,
+        dismissed_suggestions=dismissed_suggestions,
+        available_outlets=available_outlets,
+    )
+
+
+def _normalize_plan_positions(
+    conn: sqlite3.Connection, bdm_code: str, plan_date: str
+) -> None:
+    rows = conn.execute(
+        "SELECT outlet_code FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? "
+        "ORDER BY position ASC, added_at ASC, outlet_code ASC",
+        (bdm_code, plan_date),
+    ).fetchall()
+    for index, row in enumerate(rows):
+        conn.execute(
+            "UPDATE my_day_plan_items SET position = ? "
+            "WHERE bdm_code = ? AND plan_date = ? AND outlet_code = ?",
+            (index, bdm_code, plan_date, row["outlet_code"]),
+        )
+
+
+def add_to_plan(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    settings = get_rule_settings(conn, bdm_code)
+    ctx = _build_planning_context(conn, bdm_code, settings)
+    code = outlet_code.strip()
+    snapshot = ctx["snapshots"].get(code)
+    if snapshot is None:
+        raise ScopeError("Outlet is outside the selected demo BDM's accessible scope.")
+    plan_date = ctx["business_day"].isoformat()
+    existing = conn.execute(
+        "SELECT 1 FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? AND outlet_code = ?",
+        (bdm_code, plan_date, code),
+    ).fetchone()
+    if existing is None:
+        reasons = _outlet_reasons(snapshot, ctx, settings)
+        source = "suggested" if reasons else "manual"
+        next_position = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 AS next_position "
+                "FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ?",
+                (bdm_code, plan_date),
+            ).fetchone()["next_position"]
+        )
+        now = utc_now_iso()
+        conn.execute(
+            "INSERT INTO my_day_plan_items(bdm_code, plan_date, outlet_code, position, "
+            "source, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (bdm_code, plan_date, code, next_position, source, now, now),
+        )
+        conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
+def remove_from_plan(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    settings = get_rule_settings(conn, bdm_code)
+    ctx = _build_planning_context(conn, bdm_code, settings)
+    code = outlet_code.strip()
+    if code not in ctx["snapshots"]:
+        raise ScopeError("Outlet is outside the selected demo BDM's accessible scope.")
+    plan_date = ctx["business_day"].isoformat()
+    conn.execute(
+        "DELETE FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? AND outlet_code = ?",
+        (bdm_code, plan_date, code),
+    )
+    _normalize_plan_positions(conn, bdm_code, plan_date)
+    conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
+def reorder_plan(
+    conn: sqlite3.Connection, bdm_code: str, outlet_codes: list[str]
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    plan_date = business_date(conn).isoformat()
+    existing_rows = conn.execute(
+        "SELECT outlet_code FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? "
+        "ORDER BY position ASC, added_at ASC, outlet_code ASC",
+        (bdm_code, plan_date),
+    ).fetchall()
+    existing = [row["outlet_code"] for row in existing_rows]
+    if len(set(outlet_codes)) != len(outlet_codes) or set(outlet_codes) != set(existing):
+        raise DomainValidationError(
+            "Plan order must list each currently planned outlet exactly once."
+        )
+    now = utc_now_iso()
+    for index, code in enumerate(outlet_codes):
+        conn.execute(
+            "UPDATE my_day_plan_items SET position = ?, updated_at = ? "
+            "WHERE bdm_code = ? AND plan_date = ? AND outlet_code = ?",
+            (index, now, bdm_code, plan_date, code),
+        )
+    conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
+def dismiss_suggestion(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    outlet_code: str,
+    payload: c.DismissRequest,
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    settings = get_rule_settings(conn, bdm_code)
+    ctx = _build_planning_context(conn, bdm_code, settings)
+    code = outlet_code.strip()
+    snapshot = ctx["snapshots"].get(code)
+    if snapshot is None:
+        raise ScopeError("Outlet is outside the selected demo BDM's accessible scope.")
+    reasons = _outlet_reasons(snapshot, ctx, settings)
+    if not reasons:
+        raise DomainValidationError(
+            "Outlet has no active suggestion to dismiss under the current rules."
+        )
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT INTO my_day_dismissals(bdm_code, outlet_code, note, dismissed_at) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(bdm_code, outlet_code) DO UPDATE SET "
+        "note = excluded.note, dismissed_at = excluded.dismissed_at",
+        (bdm_code, code, payload.note, now),
+    )
+    conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
+def restore_suggestion(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    settings = get_rule_settings(conn, bdm_code)
+    ctx = _build_planning_context(conn, bdm_code, settings)
+    code = outlet_code.strip()
+    if code not in ctx["snapshots"]:
+        raise ScopeError("Outlet is outside the selected demo BDM's accessible scope.")
+    conn.execute(
+        "DELETE FROM my_day_dismissals WHERE bdm_code = ? AND outlet_code = ?",
+        (bdm_code, code),
+    )
+    conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
+def update_rule_settings(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    payload: c.RuleSettingsUpdate,
+) -> c.MyDayResponse:
+    require_bdm(conn, bdm_code)
+    settings = c.RuleSettings(**payload.model_dump())
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT INTO my_day_rule_settings(bdm_code, settings_json, updated_at) "
+        "VALUES (?, ?, ?) "
+        "ON CONFLICT(bdm_code) DO UPDATE SET "
+        "settings_json = excluded.settings_json, updated_at = excluded.updated_at",
+        (bdm_code, settings.model_dump_json(), now),
+    )
+    conn.commit()
+    return get_my_day(conn, bdm_code)
+
+
 def _outlet_profile(row: sqlite3.Row) -> c.OutletProfile:
     return c.OutletProfile(
         outlet_code=row["outlet_code"],
@@ -928,6 +2091,55 @@ def _require_outlet_access(
     if other:
         return outlet, "commitment_or_demo_visit"
     raise ScopeError("Outlet is outside the selected demo BDM's territory scope.")
+
+
+def _latest_recorded_visit(
+    hist_row: Optional[sqlite3.Row],
+    app_row: Optional[sqlite3.Row],
+) -> Optional[c.LatestRecordedVisit]:
+    candidates: list[tuple[str, int, str]] = []
+    if hist_row is not None:
+        candidates.append((hist_row["visit_date"], 0, "historical_import"))
+    if app_row is not None:
+        candidates.append((app_row["visit_date"], 1, "demo_app"))
+    if not candidates:
+        return None
+    _, _, record_type = max(candidates)
+    if record_type == "demo_app":
+        assert app_row is not None
+        outcome_labels = dict(OUTCOME_TAGS)
+        return c.LatestRecordedVisit(
+            record_type="demo_app",
+            source_label="Demo app entry — self-reported, not verified attendance",
+            visit_ref=app_row["visit_ref"] or f"APP-{app_row['id']:05d}",
+            visit_date=app_row["visit_date"],
+            check_in=None,
+            duration_minutes=None,
+            purpose=(
+                outcome_labels.get(app_row["outcome_tag"])
+                if app_row["outcome_tag"]
+                else None
+            ),
+            remarks=app_row["outcome_note"],
+            note=(
+                "Recorded in this demo app on the demo business date. Self-reported; "
+                "no GPS or attendance verification."
+            ),
+        )
+    assert hist_row is not None
+    return c.LatestRecordedVisit(
+        record_type="historical_import",
+        source_label="Historical imported visit — self-reported, unverified",
+        visit_ref=hist_row["visit_id"],
+        visit_date=hist_row["visit_date"],
+        check_in=minutes_to_hhmm(hist_row["check_in_minutes"]),
+        duration_minutes=hist_row["duration_minutes"],
+        purpose=(
+            hist_row["purpose_normalized"] or hist_row["purpose_raw"] or None
+        ),
+        remarks=hist_row["remarks"],
+        note="Imported historical log entry. Self-reported record; not verified attendance.",
+    )
 
 
 def get_outlet_brief(
@@ -1026,8 +2238,67 @@ def get_outlet_brief(
     quality_flags = _quality_flags(outlet)
     possible_duplicates = _related_duplicates(conn, outlet)
 
+    unit_comparison = _unit_comparison(billing_by_month, months)
+    latest_recorded_visit = _latest_recorded_visit(
+        hist_rows[0] if hist_rows else None,
+        app_rows[0] if app_rows else None,
+    )
+    open_commitments_from_new_visits = [
+        item
+        for item in commitments
+        if item.status == "open" and item.source_visit_id is not None
+    ]
+    planning_settings = get_rule_settings(conn, bdm_code)
+    planning_ctx = _build_planning_context(conn, bdm_code, planning_settings)
+    planning_snapshot = planning_ctx["snapshots"].get(outlet_code)
+    rule_reasons = (
+        _outlet_reasons(planning_snapshot, planning_ctx, planning_settings)
+        if planning_snapshot is not None
+        else []
+    )
+    in_plan = (
+        conn.execute(
+            "SELECT 1 FROM my_day_plan_items WHERE bdm_code = ? AND plan_date = ? "
+            "AND outlet_code = ?",
+            (bdm_code, business_day.isoformat(), outlet_code),
+        ).fetchone()
+        is not None
+    )
+    is_dismissed = (
+        conn.execute(
+            "SELECT 1 FROM my_day_dismissals WHERE bdm_code = ? AND outlet_code = ?",
+            (bdm_code, outlet_code),
+        ).fetchone()
+        is not None
+    )
+    if rule_reasons:
+        suggestion_summary = (
+            f"{len(rule_reasons)} My Day rule(s) flag this outlet under the current rule settings."
+        )
+    else:
+        suggestion_summary = (
+            "No active My Day rule flags this outlet under the current rule settings."
+        )
+    suggestion_context = c.SuggestionContext(
+        is_suggested=bool(rule_reasons),
+        in_plan=in_plan,
+        dismissed=is_dismissed,
+        priority_score=sum(reason.points for reason in rule_reasons),
+        is_reactivation=any(
+            reason.category == "reactivation" for reason in rule_reasons
+        ),
+        reasons=rule_reasons,
+        summary=suggestion_summary,
+    )
+
     # Deterministic conversation context; every line is grounded in fields above.
-    context: list[str] = []
+    context: list[str] = [
+        (
+            f"Reporting period for billing insights: {_reporting_period_label(months)}; "
+            f"demo business date: {business_day.isoformat()}. New visits and follow-up due dates "
+            "use the demo business date, not the wall clock."
+        )
+    ]
     if outlet["status_normalization"] == "valid":
         context.append(
             f"Outlet master status: {outlet['status']} (master field, kept separate from billing activity)."
@@ -1097,6 +2368,14 @@ def get_outlet_brief(
         possible_duplicates=possible_duplicates,
         quality_flags=quality_flags,
         conversation_context=context,
+        reporting_months=months,
+        reporting_period_label=_reporting_period_label(months),
+        data_as_of=get_meta(conn, "data_as_of") or None,
+        business_date_notice=_business_date_notice(conn, business_day, months),
+        unit_comparison=unit_comparison,
+        latest_recorded_visit=latest_recorded_visit,
+        open_commitments_from_new_visits=open_commitments_from_new_visits,
+        suggestion_context=suggestion_context,
     )
 
 
