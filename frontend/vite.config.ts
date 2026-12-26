@@ -1,0 +1,18 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// Local dev: `npm run dev` proxies /api to the FastAPI service on :8000.
+// In Docker, nginx proxies /api to the api service instead.
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: "0.0.0.0",
+    port: 5173,
+    proxy: {
+      "/api": {
+        target: process.env.VITE_API_PROXY ?? "http://localhost:8000",
+        changeOrigin: true,
+      },
+    },
+  },
+});

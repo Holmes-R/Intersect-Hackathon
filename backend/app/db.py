@@ -1,0 +1,211 @@
+"""SQLite connection helpers and schema.
+
+Source-imported tables (bdms, outlets, billing_monthly, historical_visits) are
+kept separate from demo user-entered tables (app_visits, commitments). The
+importer owns the former and never touches the latter.
+"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from .config import get_db_path
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bdms (
+    bdm_code TEXT PRIMARY KEY,
+    name_raw TEXT NOT NULL,
+    name TEXT NOT NULL,
+    territory_raw TEXT NOT NULL,
+    territory TEXT,
+    phone_raw TEXT NOT NULL,
+    phone_normalized TEXT,
+    phone_status TEXT NOT NULL,
+    joined_raw TEXT NOT NULL,
+    joined_date TEXT,
+    joined_format TEXT,
+    joined_status TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outlets (
+    outlet_code TEXT PRIMARY KEY,
+    outlet_name_raw TEXT NOT NULL,
+    name TEXT NOT NULL,
+    name_missing INTEGER NOT NULL DEFAULT 0,
+    outlet_type_raw TEXT NOT NULL,
+    outlet_type TEXT NOT NULL,
+    outlet_type_status TEXT NOT NULL,
+    town_raw TEXT NOT NULL,
+    town TEXT,
+    owner_name_raw TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    phone_raw TEXT NOT NULL,
+    phone_normalized TEXT,
+    phone_status TEXT NOT NULL,
+    onboarded_raw TEXT NOT NULL,
+    onboarded_date TEXT,
+    onboarded_format TEXT,
+    onboarded_status TEXT NOT NULL,
+    credit_terms_raw TEXT NOT NULL,
+    credit_terms_normalized TEXT,
+    credit_days INTEGER,
+    credit_kind TEXT NOT NULL,
+    credit_status TEXT NOT NULL,
+    latitude_raw TEXT NOT NULL,
+    longitude_raw TEXT NOT NULL,
+    latitude REAL,
+    longitude REAL,
+    location_status TEXT NOT NULL,
+    status_raw TEXT NOT NULL,
+    status TEXT,
+    status_normalization TEXT NOT NULL,
+    assigned_bdm_code TEXT REFERENCES bdms(bdm_code),
+    territory_status TEXT NOT NULL,
+    possible_duplicate_of TEXT,
+    duplicate_evidence TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_outlets_assigned_bdm
+    ON outlets(assigned_bdm_code);
+CREATE INDEX IF NOT EXISTS idx_outlets_town
+    ON outlets(town);
+
+CREATE TABLE IF NOT EXISTS billing_monthly (
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    month TEXT NOT NULL,
+    units INTEGER NOT NULL CHECK (units >= 0),
+    value INTEGER NOT NULL CHECK (value >= 0),
+    PRIMARY KEY (outlet_code, month)
+);
+
+CREATE INDEX IF NOT EXISTS idx_billing_month
+    ON billing_monthly(month);
+
+CREATE TABLE IF NOT EXISTS historical_visits (
+    visit_id TEXT PRIMARY KEY,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    bdm_name_raw TEXT NOT NULL,
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    outlet_name_raw TEXT NOT NULL,
+    visit_date_raw TEXT NOT NULL,
+    visit_date TEXT NOT NULL,
+    visit_date_format TEXT NOT NULL,
+    check_in_raw TEXT NOT NULL,
+    check_in_minutes INTEGER,
+    duration_raw TEXT NOT NULL,
+    duration_minutes INTEGER,
+    purpose_raw TEXT NOT NULL,
+    purpose_normalized TEXT,
+    remarks_raw TEXT NOT NULL,
+    remarks TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_hist_bdm_date
+    ON historical_visits(bdm_code, visit_date);
+CREATE INDEX IF NOT EXISTS idx_hist_outlet_date
+    ON historical_visits(outlet_code, visit_date);
+
+CREATE TABLE IF NOT EXISTS app_visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visit_ref TEXT UNIQUE,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    visit_date TEXT NOT NULL,
+    outcome_tag TEXT,
+    outcome_note TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_visits_bdm
+    ON app_visits(bdm_code, visit_date);
+CREATE INDEX IF NOT EXISTS idx_app_visits_outlet
+    ON app_visits(outlet_code, visit_date);
+
+CREATE TABLE IF NOT EXISTS commitments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    commitment_ref TEXT UNIQUE,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    source_visit_id INTEGER REFERENCES app_visits(id),
+    description TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    completed_visit_id INTEGER REFERENCES app_visits(id),
+    completion_note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_commitments_bdm_status
+    ON commitments(bdm_code, status, due_date);
+CREATE INDEX IF NOT EXISTS idx_commitments_outlet
+    ON commitments(outlet_code, status);
+
+CREATE TABLE IF NOT EXISTS import_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    dataset_hash TEXT NOT NULL,
+    forced INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    summary_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_issues (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER REFERENCES import_runs(id),
+    severity TEXT NOT NULL CHECK (severity IN ('error', 'warning', 'info')),
+    category TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_import_issues_category
+    ON import_issues(category);
+"""
+
+
+def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
+    path = Path(db_path) if db_path is not None else get_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def init_db(db_path: Path | str | None = None) -> None:
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def get_all_meta(conn: sqlite3.Connection) -> dict[str, str]:
+    return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM meta")}
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )

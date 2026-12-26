@@ -1,0 +1,1506 @@
+"""Domain/service layer: scoped queries, explainable priority rules, mutations."""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Iterable, Optional
+
+from . import contracts as c
+from .config import get_business_date_override
+from .db import get_meta
+from .normalize import collapse_ws, minutes_to_hhmm
+
+logger = logging.getLogger("visit_companion.service")
+
+DEMO_AUTH_NOTICE = (
+    "Demo authentication only: select a BDM to simulate that BDM's session. "
+    "There is no password, and this is not production-grade access control."
+)
+DATA_NOTICE = (
+    "Billing values are recorded billing, not outstanding debt. Historical visits are "
+    "self-reported imported records, not verified attendance. A missing billing month "
+    "means 'no recorded billing', not zero."
+)
+
+OUTCOME_TAGS: list[tuple[str, str]] = [
+    ("order_placed", "Order placed"),
+    ("follow_up_needed", "Follow-up needed"),
+    ("no_order", "No order / not interested"),
+    ("owner_unavailable", "Owner unavailable"),
+    ("other", "Other"),
+]
+OUTCOME_TAG_VALUES = {value for value, _ in OUTCOME_TAGS}
+
+BILLING_NOTICE = (
+    "Recorded billing only. 'No recorded billing' is not zero, and these values do "
+    "not represent outstanding dues."
+)
+
+BILLING_REASON_CODES = {
+    "billing_lapsed",
+    "billing_recorded_decline",
+    "billing_thin_recent_record",
+    "billing_never_recorded",
+}
+VISIT_GAP_REASON_CODES = {"visit_gap", "visit_never_recorded", "high_value_visit_gap"}
+FOLLOW_UP_REASON_CODES = {
+    "follow_up_overdue",
+    "follow_up_due_today",
+    "follow_up_due_soon",
+    "follow_up_open",
+}
+
+
+class DomainValidationError(ValueError):
+    """A request was syntactically valid but violated a domain rule."""
+
+
+class ScopeError(PermissionError):
+    """The requested outlet is outside the selected demo identity's scope."""
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _display_name(name: str, code: str) -> str:
+    cleaned = collapse_ws(name)
+    return cleaned if cleaned else f"Unnamed outlet ({code})"
+
+
+def _inr(value: int) -> str:
+    return f"₹{value:,}"
+
+
+def _parse_evidence(raw: Optional[str]) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed]
+    except (ValueError, TypeError):
+        pass
+    return [str(raw)]
+
+
+def _month_key(value: str) -> tuple[int, int]:
+    year, month = value.split("-")
+    return int(year), int(month)
+
+
+def _month_range(start: str, end: str) -> list[str]:
+    year, month = _month_key(start)
+    end_year, end_month = _month_key(end)
+    months: list[str] = []
+    while (year, month) <= (end_year, end_month):
+        months.append(f"{year:04d}-{month:02d}")
+        month += 1
+        if month == 13:
+            month = 1
+            year += 1
+    return months
+
+
+def reporting_months(conn: sqlite3.Connection) -> tuple[list[str], Optional[str]]:
+    """Consecutive months covered by actual billing rows, and the latest month."""
+    rows = conn.execute(
+        "SELECT MIN(month) AS first_month, MAX(month) AS last_month FROM billing_monthly"
+    ).fetchone()
+    if not rows or rows["first_month"] is None or rows["last_month"] is None:
+        return [], None
+    months = _month_range(rows["first_month"], rows["last_month"])
+    return months, rows["last_month"]
+
+
+def business_date(conn: sqlite3.Connection) -> date:
+    override = get_business_date_override()
+    if override:
+        try:
+            return date.fromisoformat(override)
+        except ValueError:
+            logger.warning("Ignoring invalid DEMO_BUSINESS_DATE=%r", override)
+    data_as_of = get_meta(conn, "data_as_of")
+    if data_as_of:
+        try:
+            return date.fromisoformat(data_as_of) + timedelta(days=1)
+        except ValueError:
+            pass
+    return date.today()
+
+
+def _bm_summary(row: sqlite3.Row) -> c.BdmSummary:
+    return c.BdmSummary(
+        bdm_code=row["bdm_code"],
+        name=row["name"],
+        territory_raw=row["territory_raw"],
+        territory=row["territory"],
+        phone=row["phone_normalized"],
+        phone_status=row["phone_status"],
+        joined_date=row["joined_date"],
+    )
+
+
+def fetch_bdm(conn: sqlite3.Connection, bdm_code: str) -> Optional[sqlite3.Row]:
+    return conn.execute("SELECT * FROM bdms WHERE bdm_code = ?", (bdm_code,)).fetchone()
+
+
+def list_bdms(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    rows = conn.execute("SELECT * FROM bdms ORDER BY bdm_code").fetchall()
+    return list(rows)
+
+
+def require_bdm(conn: sqlite3.Connection, bdm_code: str) -> sqlite3.Row:
+    row = fetch_bdm(conn, bdm_code)
+    if row is None:
+        raise ScopeError("Select a valid demo BDM identity.")
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Billing summaries
+# ---------------------------------------------------------------------------
+
+
+def _summarize_billing(rows: list[sqlite3.Row]) -> c.BillingSummary:
+    if not rows:
+        return c.BillingSummary(
+            has_recorded_billing=False,
+            recorded_month_count=0,
+            total_units=None,
+            total_value=None,
+            latest_recorded_month=None,
+            latest_recorded_units=None,
+            latest_recorded_value=None,
+        )
+    latest = max(rows, key=lambda row: row["month"])
+    return c.BillingSummary(
+        has_recorded_billing=True,
+        recorded_month_count=len(rows),
+        total_units=sum(int(row["units"]) for row in rows),
+        total_value=sum(int(row["value"]) for row in rows),
+        latest_recorded_month=latest["month"],
+        latest_recorded_units=int(latest["units"]),
+        latest_recorded_value=int(latest["value"]),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Queue / territory-scoped outlet views
+# ---------------------------------------------------------------------------
+
+
+def _priority_reasons(
+    *,
+    outlet_row: sqlite3.Row,
+    billing_rows: list[sqlite3.Row],
+    months: list[str],
+    last_historical: Optional[str],
+    last_app: Optional[str],
+    open_due_dates: list[str],
+    business_day: date,
+    high_value_threshold: Optional[int],
+) -> tuple[list[c.PriorityReason], int]:
+    reasons: list[c.PriorityReason] = []
+    recent_months = months[-3:] if months else []
+    prior_months = months[:-3] if len(months) > 3 else []
+
+    # 1. Follow-ups
+    if open_due_dates:
+        dues = sorted(open_due_dates)
+        overdue = [d for d in dues if date.fromisoformat(d) < business_day]
+        earliest = dues[0]
+        if overdue:
+            reasons.append(
+                c.PriorityReason(
+                    code="follow_up_overdue",
+                    label="Follow-up overdue",
+                    detail=(
+                        f"{len(overdue)} of {len(open_due_dates)} open follow-up(s) overdue; "
+                        f"earliest due {earliest}."
+                    ),
+                    points=100,
+                )
+            )
+        elif date.fromisoformat(earliest) == business_day:
+            reasons.append(
+                c.PriorityReason(
+                    code="follow_up_due_today",
+                    label="Follow-up due today",
+                    detail=f"{len(open_due_dates)} open follow-up(s); earliest due {earliest}.",
+                    points=80,
+                )
+            )
+        elif date.fromisoformat(earliest) <= business_day + timedelta(days=3):
+            reasons.append(
+                c.PriorityReason(
+                    code="follow_up_due_soon",
+                    label="Follow-up due soon",
+                    detail=f"Earliest open follow-up is due {earliest}.",
+                    points=55,
+                )
+            )
+        else:
+            reasons.append(
+                c.PriorityReason(
+                    code="follow_up_open",
+                    label="Open follow-up",
+                    detail=f"{len(open_due_dates)} open follow-up(s); earliest due {earliest}.",
+                    points=25,
+                )
+            )
+
+    # 2. Recorded billing signals (never zero-fill absent months)
+    summary = _summarize_billing(billing_rows)
+    recent_rows = [row for row in billing_rows if row["month"] in recent_months]
+    prior_rows = [row for row in billing_rows if row["month"] in prior_months]
+    recent_value = sum(int(row["value"]) for row in recent_rows)
+    prior_value = sum(int(row["value"]) for row in prior_rows)
+
+    if summary.has_recorded_billing:
+        if prior_rows and not recent_rows and recent_months:
+            reasons.append(
+                c.PriorityReason(
+                    code="billing_lapsed",
+                    label="No recent recorded billing",
+                    detail=(
+                        f"No recorded billing in {recent_months[0]} to {recent_months[-1]}; "
+                        f"last recorded month is {summary.latest_recorded_month}."
+                    ),
+                    points=45,
+                )
+            )
+        if (
+            len(prior_rows) >= 2
+            and len(recent_rows) >= 2
+            and prior_value > 0
+            and recent_value <= prior_value * 0.75
+        ):
+            pct = round((prior_value - recent_value) * 100 / prior_value)
+            reasons.append(
+                c.PriorityReason(
+                    code="billing_recorded_decline",
+                    label=f"Recorded billing down {pct}%",
+                    detail=(
+                        f"Recorded value {_inr(recent_value)} across {len(recent_rows)} of "
+                        f"{len(recent_months)} months in {recent_months[0]} to {recent_months[-1]} "
+                        f"vs {_inr(prior_value)} in the prior window. Missing months are excluded, not zero-filled."
+                    ),
+                    points=35,
+                )
+            )
+        elif len(recent_months) == 3 and len(recent_rows) == 1:
+            reasons.append(
+                c.PriorityReason(
+                    code="billing_thin_recent_record",
+                    label="Only 1 of last 3 months recorded",
+                    detail=(
+                        f"Only {recent_rows[0]['month']} has a recorded billing row in "
+                        f"{recent_months[0]} to {recent_months[-1]}."
+                    ),
+                    points=20,
+                )
+            )
+    else:
+        window = f"{months[0]} to {months[-1]}" if months else "the supplied window"
+        reasons.append(
+            c.PriorityReason(
+                code="billing_never_recorded",
+                label="No recorded billing",
+                detail=(
+                    f"No billing rows in {window}. This may mean no sales or missing records; "
+                    "it is not read as zero or as debt."
+                ),
+                points=15,
+            )
+        )
+
+    # 3. Visit gap, measured against the demo business date
+    last_dates = [value for value in (last_historical, last_app) if value]
+    last_date = max(last_dates) if last_dates else None
+    gap_days: Optional[int] = None
+    if last_date is None:
+        reasons.append(
+            c.PriorityReason(
+                code="visit_never_recorded",
+                label="No recorded visit",
+                detail="No historical or demo visit is recorded for this outlet and BDM.",
+                points=30,
+            )
+        )
+    else:
+        gap_days = max(0, (business_day - date.fromisoformat(last_date)).days)
+        if gap_days > 30:
+            reasons.append(
+                c.PriorityReason(
+                    code="visit_gap",
+                    label=f"No recorded visit in {gap_days} days",
+                    detail=f"Last recorded visit date: {last_date}.",
+                    points=30 if gap_days > 45 else 20,
+                )
+            )
+
+    # 4. High recorded value + a visit gap
+    if (
+        high_value_threshold is not None
+        and recent_value > 0
+        and recent_value >= high_value_threshold
+        and (gap_days is None or gap_days > 30)
+    ):
+        gap_text = "no recorded visit" if gap_days is None else f"no recorded visit in {gap_days} days"
+        reasons.append(
+            c.PriorityReason(
+                code="high_value_visit_gap",
+                label="High recorded billing, visit gap",
+                detail=(
+                    f"{_inr(recent_value)} recorded in {recent_months[0]} to {recent_months[-1]} "
+                    f"(top quartile for this BDM's scope), with {gap_text}."
+                ),
+                points=25,
+            )
+        )
+
+    return reasons, recent_value
+
+
+def _cross_territory_codes(conn: sqlite3.Connection, bdm_code: str) -> set[str]:
+    codes: set[str] = set()
+    for table in ("historical_visits", "app_visits", "commitments"):
+        rows = conn.execute(
+            f"SELECT DISTINCT outlet_code FROM {table} WHERE bdm_code = ?", (bdm_code,)
+        ).fetchall()
+        codes.update(row["outlet_code"] for row in rows)
+    return codes
+
+
+def get_queue(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    *,
+    scope: str = "territory",
+    query: Optional[str] = None,
+    filter_name: str = "all",
+) -> c.QueueResponse:
+    bdm_row = require_bdm(conn, bdm_code)
+    bdm = _bm_summary(bdm_row)
+    business_day = business_date(conn)
+    months, latest_month = reporting_months(conn)
+
+    all_outlets = {
+        row["outlet_code"]: row
+        for row in conn.execute("SELECT * FROM outlets").fetchall()
+    }
+    territory_codes = {
+        code
+        for code, row in all_outlets.items()
+        if row["assigned_bdm_code"] == bdm_code
+    }
+    cross_codes = _cross_territory_codes(conn, bdm_code) - territory_codes
+
+    hist_codes = {
+        row["outlet_code"]
+        for row in conn.execute(
+            "SELECT DISTINCT outlet_code FROM historical_visits WHERE bdm_code = ?",
+            (bdm_code,),
+        )
+    }
+    app_codes = {
+        row["outlet_code"]
+        for row in conn.execute(
+            "SELECT DISTINCT outlet_code FROM app_visits WHERE bdm_code = ?",
+            (bdm_code,),
+        )
+    }
+    commitment_codes = {
+        row["outlet_code"]
+        for row in conn.execute(
+            "SELECT DISTINCT outlet_code FROM commitments WHERE bdm_code = ?",
+            (bdm_code,),
+        )
+    }
+
+    if scope == "all":
+        scoped_codes = territory_codes | cross_codes
+    else:
+        scoped_codes = set(territory_codes)
+
+    billing_by_outlet: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in conn.execute(
+        "SELECT outlet_code, month, units, value FROM billing_monthly ORDER BY month"
+    ):
+        billing_by_outlet[row["outlet_code"]].append(row)
+
+    last_hist: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT outlet_code, MAX(visit_date) AS last_date FROM historical_visits "
+        "WHERE bdm_code = ? GROUP BY outlet_code",
+        (bdm_code,),
+    ):
+        last_hist[row["outlet_code"]] = row["last_date"]
+
+    last_app: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT outlet_code, MAX(visit_date) AS last_date FROM app_visits "
+        "WHERE bdm_code = ? GROUP BY outlet_code",
+        (bdm_code,),
+    ):
+        last_app[row["outlet_code"]] = row["last_date"]
+
+    open_dues: dict[str, list[str]] = defaultdict(list)
+    for row in conn.execute(
+        "SELECT outlet_code, due_date FROM commitments WHERE bdm_code = ? AND status = 'open'",
+        (bdm_code,),
+    ):
+        open_dues[row["outlet_code"]].append(row["due_date"])
+
+    # The high-value threshold is computed once per BDM scope (not per filter).
+    recent_months = months[-3:] if months else []
+    recent_values: list[int] = []
+    for code in scoped_codes:
+        value = sum(
+            int(row["value"])
+            for row in billing_by_outlet.get(code, [])
+            if row["month"] in recent_months
+        )
+        if value > 0:
+            recent_values.append(value)
+    high_value_threshold: Optional[int] = None
+    if recent_values:
+        ordered = sorted(recent_values)
+        high_value_threshold = ordered[min(len(ordered) - 1, int(0.75 * (len(ordered) - 1)))]
+
+    scored: list[dict[str, Any]] = []
+    for code in scoped_codes:
+        outlet = all_outlets[code]
+        brows = billing_by_outlet.get(code, [])
+        dues = open_dues.get(code, [])
+        overdue_count = sum(
+            1 for due in dues if date.fromisoformat(due) < business_day
+        )
+        reasons, recent_value = _priority_reasons(
+            outlet_row=outlet,
+            billing_rows=brows,
+            months=months,
+            last_historical=last_hist.get(code),
+            last_app=last_app.get(code),
+            open_due_dates=dues,
+            business_day=business_day,
+            high_value_threshold=high_value_threshold,
+        )
+        last_hist_date = last_hist.get(code)
+        last_app_date = last_app.get(code)
+        candidates = [d for d in (last_hist_date, last_app_date) if d]
+        last_visit = max(candidates) if candidates else None
+        if last_visit is None:
+            last_visit_source = None
+        elif last_app_date and (not last_hist_date or last_app_date >= last_hist_date):
+            last_visit_source = "demo_app"
+        else:
+            last_visit_source = "historical_import"
+
+        if code in territory_codes:
+            scope_basis = "territory"
+        elif code in hist_codes:
+            scope_basis = "previously_visited"
+        else:
+            scope_basis = "commitment_or_demo_visit"
+
+        reasons_sorted = sorted(reasons, key=lambda item: (-item.points, item.code))
+        scored.append(
+            {
+                "row": outlet,
+                "brows": brows,
+                "reasons": reasons_sorted,
+                "score": sum(item.points for item in reasons_sorted),
+                "recent_value": recent_value,
+                "last_visit": last_visit,
+                "last_visit_source": last_visit_source,
+                "last_hist_date": last_hist_date,
+                "last_app_date": last_app_date,
+                "open_count": len(dues),
+                "overdue_count": overdue_count,
+                "scope_basis": scope_basis,
+            }
+        )
+
+    total_in_scope = len(scored)
+
+    # Search + filter
+    needle = collapse_ws(query).casefold() if query else ""
+    if needle:
+        scored = [
+            item
+            for item in scored
+            if needle
+            in " ".join(
+                [
+                    item["row"]["outlet_code"],
+                    item["row"]["name"],
+                    item["row"]["town"] or "",
+                    item["row"]["town_raw"],
+                    item["row"]["owner_name"],
+                    item["row"]["outlet_type"],
+                ]
+            ).casefold()
+        ]
+
+    def matches_filter(item: dict[str, Any]) -> bool:
+        codes = {reason.code for reason in item["reasons"]}
+        if filter_name == "follow_ups":
+            return bool(codes & FOLLOW_UP_REASON_CODES)
+        if filter_name == "billing_signals":
+            return bool(codes & BILLING_REASON_CODES)
+        if filter_name == "visit_gap":
+            return bool(codes & VISIT_GAP_REASON_CODES)
+        if filter_name == "duplicates":
+            return bool(item["row"]["possible_duplicate_of"])
+        return True
+
+    scored = [item for item in scored if matches_filter(item)]
+    scored.sort(key=lambda item: (-item["score"], -item["recent_value"], item["row"]["outlet_code"]))
+
+    items: list[c.OutletListItem] = []
+    for item in scored:
+        row = item["row"]
+        items.append(
+            c.OutletListItem(
+                outlet_code=row["outlet_code"],
+                outlet_name=row["name"],
+                display_name=_display_name(row["name"], row["outlet_code"]),
+                outlet_type=row["outlet_type"],
+                town=row["town"],
+                town_raw=row["town_raw"],
+                owner_name=row["owner_name"],
+                phone=row["phone_normalized"],
+                phone_status=row["phone_status"],
+                status=row["status"],
+                status_raw=row["status_raw"],
+                status_normalization=row["status_normalization"],
+                credit_terms=row["credit_terms_normalized"],
+                territory_status=row["territory_status"],
+                scope_basis=item["scope_basis"],
+                possible_duplicate_of=row["possible_duplicate_of"],
+                duplicate_evidence=_parse_evidence(row["duplicate_evidence"]),
+                recorded_billing=_summarize_billing(item["brows"]),
+                last_recorded_visit_date=item["last_visit"],
+                last_visit_source=item["last_visit_source"],
+                last_historical_visit_date=item["last_hist_date"],
+                last_app_visit_date=item["last_app_date"],
+                open_follow_ups=item["open_count"],
+                overdue_follow_ups=item["overdue_count"],
+                priority_score=item["score"],
+                priority_reasons=item["reasons"],
+            )
+        )
+
+    return c.QueueResponse(
+        bdm=bdm,
+        business_date=business_day.isoformat(),
+        latest_reporting_month=latest_month,
+        scope="all" if scope == "all" else "territory",
+        total_in_scope=total_in_scope,
+        returned_count=len(items),
+        cross_territory_count=len(cross_codes),
+        outlets=items,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Commitments / follow-ups
+# ---------------------------------------------------------------------------
+
+
+def _commitment_item(row: sqlite3.Row, business_day: date) -> c.CommitmentItem:
+    outlet_code = row["outlet_code"]
+    outlet_name = row["outlet_name"] or ""
+    due = date.fromisoformat(row["due_date"])
+    if row["status"] == "done":
+        due_state = "completed"
+        days_until_due = None
+    else:
+        delta = (due - business_day).days
+        days_until_due = delta
+        if delta < 0:
+            due_state = "overdue"
+        elif delta == 0:
+            due_state = "due_today"
+        else:
+            due_state = "upcoming"
+    return c.CommitmentItem(
+        id=row["id"],
+        commitment_ref=row["commitment_ref"] or f"FU-{row['id']:05d}",
+        outlet_code=outlet_code,
+        outlet_name=outlet_name,
+        outlet_display_name=_display_name(outlet_name, outlet_code),
+        bdm_code=row["bdm_code"],
+        description=row["description"],
+        due_date=row["due_date"],
+        status=row["status"],
+        due_state=due_state,
+        days_until_due=days_until_due,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        completed_at=row["completed_at"],
+        completion_note=row["completion_note"],
+        source_visit_id=row["source_visit_id"],
+        source_visit_ref=row["source_visit_ref"],
+    )
+
+
+_COMMITMENT_SELECT = (
+    "SELECT c.*, o.name AS outlet_name, av.visit_ref AS source_visit_ref "
+    "FROM commitments c "
+    "JOIN outlets o ON o.outlet_code = c.outlet_code "
+    "LEFT JOIN app_visits av ON av.id = c.source_visit_id "
+)
+
+
+def list_follow_ups(conn: sqlite3.Connection, bdm_code: str) -> c.FollowUpsResponse:
+    bdm_row = require_bdm(conn, bdm_code)
+    business_day = business_date(conn)
+    open_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.bdm_code = ? AND c.status = 'open' ORDER BY c.due_date ASC, c.id ASC",
+        (bdm_code,),
+    ).fetchall()
+    done_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.bdm_code = ? AND c.status = 'done' "
+        "ORDER BY c.completed_at DESC, c.id DESC LIMIT 25",
+        (bdm_code,),
+    ).fetchall()
+    return c.FollowUpsResponse(
+        bdm=_bm_summary(bdm_row),
+        business_date=business_day.isoformat(),
+        open=[_commitment_item(row, business_day) for row in open_rows],
+        completed=[_commitment_item(row, business_day) for row in done_rows],
+    )
+
+
+def update_follow_up(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    commitment_id: int,
+    payload: c.FollowUpUpdateRequest,
+) -> c.CommitmentItem:
+    require_bdm(conn, bdm_code)
+    business_day = business_date(conn)
+    row = conn.execute(
+        _COMMITMENT_SELECT + "WHERE c.id = ? AND c.bdm_code = ?",
+        (commitment_id, bdm_code),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Follow-up not found for this demo BDM.")
+
+    now = utc_now_iso()
+    if payload.action == "reschedule":
+        if row["status"] != "open":
+            raise DomainValidationError("Completed follow-ups cannot be rescheduled.")
+        assert payload.due_date is not None
+        if payload.due_date < business_day:
+            raise DomainValidationError(
+                f"Due date cannot be before the demo business date ({business_day.isoformat()})."
+            )
+        conn.execute(
+            "UPDATE commitments SET due_date = ?, updated_at = ? WHERE id = ? AND bdm_code = ?",
+            (payload.due_date.isoformat(), now, commitment_id, bdm_code),
+        )
+        conn.commit()
+    else:
+        if row["status"] != "done":
+            conn.execute(
+                "UPDATE commitments SET status = 'done', completed_at = ?, updated_at = ?, "
+                "completion_note = ? WHERE id = ? AND bdm_code = ?",
+                (now, now, payload.completion_note, commitment_id, bdm_code),
+            )
+            conn.commit()
+    updated = conn.execute(
+        _COMMITMENT_SELECT + "WHERE c.id = ? AND c.bdm_code = ?",
+        (commitment_id, bdm_code),
+    ).fetchone()
+    assert updated is not None
+    return _commitment_item(updated, business_day)
+
+
+# ---------------------------------------------------------------------------
+# Outlet brief
+# ---------------------------------------------------------------------------
+
+
+def _quality_flags(row: sqlite3.Row) -> list[c.QualityFlag]:
+    flags: list[c.QualityFlag] = []
+    if row["name_missing"]:
+        flags.append(
+            c.QualityFlag(
+                code="missing_outlet_name",
+                label="Outlet name missing",
+                detail="The source name is blank; the outlet code is used for display.",
+            )
+        )
+    if row["phone_status"] != "valid":
+        label_map = {
+            "missing": "Phone missing",
+            "placeholder": "Phone is a placeholder",
+            "invalid": "Phone could not be normalised",
+        }
+        flags.append(
+            c.QualityFlag(
+                code=f"phone_{row['phone_status']}",
+                label=label_map.get(row["phone_status"], "Phone unavailable"),
+                detail=(
+                    f"Raw source value: {row['phone_raw']!r}. Stored as text; no usable phone."
+                    if row["phone_status"] != "invalid"
+                    else f"Raw source value: {row['phone_raw']!r} was not recognised as a valid Indian mobile number."
+                ),
+            )
+        )
+    if row["location_status"] != "present":
+        flags.append(
+            c.QualityFlag(
+                code=f"location_{row['location_status']}",
+                label="Coordinates missing" if row["location_status"] == "missing" else "Coordinates invalid",
+                detail=(
+                    "No latitude/longitude supplied. Coordinates are city-level context only "
+                    "and are never treated as visit verification."
+                ),
+            )
+        )
+    if row["status_normalization"] != "valid":
+        flags.append(
+            c.QualityFlag(
+                code=f"status_{row['status_normalization']}",
+                label="Master status unknown",
+                detail="Outlet master status is blank or unrecognised; raw value is preserved.",
+            )
+        )
+    if row["credit_status"] != "valid":
+        flags.append(
+            c.QualityFlag(
+                code=f"credit_terms_{row['credit_status']}",
+                label="Credit terms not recorded",
+                detail="Credit terms are unknown or unrecognised. No outstanding amount is derived from credit terms.",
+            )
+        )
+    if row["onboarded_status"] != "valid":
+        flags.append(
+            c.QualityFlag(
+                code="onboarded_date_invalid",
+                label="Onboarding date could not be parsed",
+                detail=f"Raw source value: {row['onboarded_raw']!r}.",
+            )
+        )
+    if row["territory_status"] != "assigned":
+        flags.append(
+            c.QualityFlag(
+                code=f"territory_{row['territory_status']}",
+                label="Outlet is unassigned",
+                detail=(
+                    f"Town raw value {row['town_raw']!r} normalized to {row['town']!r}; "
+                    "territory assignment is by normalized town only."
+                ),
+            )
+        )
+    if row["possible_duplicate_of"]:
+        evidence = "; ".join(_parse_evidence(row["duplicate_evidence"]))
+        flags.append(
+            c.QualityFlag(
+                code="suspected_duplicate",
+                label=f"Possible duplicate of {row['possible_duplicate_of']}",
+                detail=f"Flagged, not merged. Evidence: {evidence or 'see data quality report'}.",
+            )
+        )
+    return flags
+
+
+def _related_duplicates(
+    conn: sqlite3.Connection, row: sqlite3.Row
+) -> list[c.RelatedOutletItem]:
+    code = row["outlet_code"]
+    primary = row["possible_duplicate_of"]
+    related: list[c.RelatedOutletItem] = []
+    if primary:
+        family = conn.execute(
+            "SELECT * FROM outlets WHERE possible_duplicate_of = ? ORDER BY outlet_code",
+            (primary,),
+        ).fetchall()
+        primary_row = conn.execute(
+            "SELECT * FROM outlets WHERE outlet_code = ?", (primary,)
+        ).fetchone()
+        evidence_union: set[str] = set()
+        for member in family:
+            evidence_union.update(_parse_evidence(member["duplicate_evidence"]))
+        if primary_row is not None:
+            related.append(
+                c.RelatedOutletItem(
+                    outlet_code=primary_row["outlet_code"],
+                    display_name=_display_name(
+                        primary_row["name"], primary_row["outlet_code"]
+                    ),
+                    town=primary_row["town"],
+                    evidence=sorted(evidence_union),
+                )
+            )
+        for member in family:
+            if member["outlet_code"] == code:
+                continue
+            related.append(
+                c.RelatedOutletItem(
+                    outlet_code=member["outlet_code"],
+                    display_name=_display_name(member["name"], member["outlet_code"]),
+                    town=member["town"],
+                    evidence=_parse_evidence(member["duplicate_evidence"]),
+                )
+            )
+    else:
+        family = conn.execute(
+            "SELECT * FROM outlets WHERE possible_duplicate_of = ? ORDER BY outlet_code",
+            (code,),
+        ).fetchall()
+        for member in family:
+            related.append(
+                c.RelatedOutletItem(
+                    outlet_code=member["outlet_code"],
+                    display_name=_display_name(member["name"], member["outlet_code"]),
+                    town=member["town"],
+                    evidence=_parse_evidence(member["duplicate_evidence"]),
+                )
+            )
+    return related
+
+
+def _outlet_profile(row: sqlite3.Row) -> c.OutletProfile:
+    return c.OutletProfile(
+        outlet_code=row["outlet_code"],
+        outlet_name=row["name"],
+        display_name=_display_name(row["name"], row["outlet_code"]),
+        name_missing=bool(row["name_missing"]),
+        outlet_type=row["outlet_type"],
+        outlet_type_raw=row["outlet_type_raw"],
+        town=row["town"],
+        town_raw=row["town_raw"],
+        owner_name=row["owner_name"],
+        phone=row["phone_normalized"],
+        phone_raw=row["phone_raw"],
+        phone_status=row["phone_status"],
+        onboarded_date=row["onboarded_date"],
+        onboarded_raw=row["onboarded_raw"],
+        onboarded_format=row["onboarded_format"],
+        credit_terms=row["credit_terms_normalized"],
+        credit_terms_raw=row["credit_terms_raw"],
+        credit_kind=row["credit_kind"],
+        status=row["status"],
+        status_raw=row["status_raw"],
+        status_normalization=row["status_normalization"],
+        latitude=row["latitude"],
+        longitude=row["longitude"],
+        location_status=row["location_status"],
+        territory_status=row["territory_status"],
+        assigned_bdm_code=row["assigned_bdm_code"],
+        possible_duplicate_of=row["possible_duplicate_of"],
+        duplicate_evidence=_parse_evidence(row["duplicate_evidence"]),
+    )
+
+
+def _require_outlet_access(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> tuple[sqlite3.Row, str]:
+    outlet = conn.execute(
+        "SELECT * FROM outlets WHERE outlet_code = ?", (outlet_code,)
+    ).fetchone()
+    if outlet is None:
+        raise LookupError("Outlet not found.")
+    if outlet["assigned_bdm_code"] == bdm_code:
+        return outlet, "territory"
+    hist = conn.execute(
+        "SELECT 1 FROM historical_visits WHERE bdm_code = ? AND outlet_code = ? LIMIT 1",
+        (bdm_code, outlet_code),
+    ).fetchone()
+    if hist:
+        return outlet, "previously_visited"
+    other = conn.execute(
+        "SELECT 1 FROM commitments WHERE bdm_code = ? AND outlet_code = ? "
+        "UNION ALL SELECT 1 FROM app_visits WHERE bdm_code = ? AND outlet_code = ? LIMIT 1",
+        (bdm_code, outlet_code, bdm_code, outlet_code),
+    ).fetchone()
+    if other:
+        return outlet, "commitment_or_demo_visit"
+    raise ScopeError("Outlet is outside the selected demo BDM's territory scope.")
+
+
+def get_outlet_brief(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> c.OutletBriefResponse:
+    bdm_row = require_bdm(conn, bdm_code)
+    bdm = _bm_summary(bdm_row)
+    outlet, access_basis = _require_outlet_access(conn, bdm_code, outlet_code)
+    business_day = business_date(conn)
+    months, latest_month = reporting_months(conn)
+
+    billing_rows = conn.execute(
+        "SELECT month, units, value FROM billing_monthly WHERE outlet_code = ? ORDER BY month",
+        (outlet_code,),
+    ).fetchall()
+    billing_by_month = {row["month"]: row for row in billing_rows}
+    month_items: list[c.BillingMonthRow] = []
+    for month in months:
+        if month not in billing_by_month:
+            month_items.append(
+                c.BillingMonthRow(
+                    month=month, state="no_recorded_billing", units=None, value=None
+                )
+            )
+        else:
+            row = billing_by_month[month]
+            month_items.append(
+                c.BillingMonthRow(
+                    month=month,
+                    state="explicit_zero" if int(row["units"]) == 0 else "recorded",
+                    units=int(row["units"]),
+                    value=int(row["value"]),
+                )
+            )
+    recorded_rows = [row for row in billing_rows]
+    summary = _summarize_billing(recorded_rows)
+    billing_series = c.BillingSeries(
+        latest_reporting_month=latest_month,
+        months=month_items,
+        recorded_month_count=len(recorded_rows),
+        months_without_record_count=sum(
+            1 for item in month_items if item.state == "no_recorded_billing"
+        ),
+        explicit_zero_month_count=sum(
+            1 for item in month_items if item.state == "explicit_zero"
+        ),
+        total_units=summary.total_units,
+        total_value=summary.total_value,
+        notice=BILLING_NOTICE,
+    )
+
+    commitment_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.bdm_code = ? AND c.outlet_code = ? "
+        "ORDER BY CASE c.status WHEN 'open' THEN 0 ELSE 1 END, c.due_date ASC, c.id DESC",
+        (bdm_code, outlet_code),
+    ).fetchall()
+    commitments = [_commitment_item(row, business_day) for row in commitment_rows]
+
+    hist_rows = conn.execute(
+        "SELECT * FROM historical_visits WHERE bdm_code = ? AND outlet_code = ? "
+        "ORDER BY visit_date DESC, visit_id DESC",
+        (bdm_code, outlet_code),
+    ).fetchall()
+    historical_visits = [
+        c.HistoricalVisitItem(
+            visit_id=row["visit_id"],
+            visit_date=row["visit_date"],
+            visit_date_raw=row["visit_date_raw"],
+            check_in=minutes_to_hhmm(row["check_in_minutes"]),
+            duration_minutes=row["duration_minutes"],
+            purpose_raw=row["purpose_raw"],
+            purpose_normalized=row["purpose_normalized"],
+            remarks=row["remarks"],
+        )
+        for row in hist_rows
+    ]
+
+    app_rows = conn.execute(
+        "SELECT * FROM app_visits WHERE bdm_code = ? AND outlet_code = ? "
+        "ORDER BY created_at DESC, id DESC",
+        (bdm_code, outlet_code),
+    ).fetchall()
+    app_visits = [
+        c.AppVisitItem(
+            id=row["id"],
+            visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
+            visit_date=row["visit_date"],
+            outcome_tag=row["outcome_tag"],
+            outcome_note=row["outcome_note"],
+            created_at=row["created_at"],
+        )
+        for row in app_rows
+    ]
+
+    quality_flags = _quality_flags(outlet)
+    possible_duplicates = _related_duplicates(conn, outlet)
+
+    # Deterministic conversation context; every line is grounded in fields above.
+    context: list[str] = []
+    if outlet["status_normalization"] == "valid":
+        context.append(
+            f"Outlet master status: {outlet['status']} (master field, kept separate from billing activity)."
+        )
+    else:
+        context.append(
+            "Outlet master status is blank or unrecognised (master field, separate from billing activity)."
+        )
+    if summary.has_recorded_billing:
+        extra_zero = (
+            f" Includes {billing_series.explicit_zero_month_count} explicitly recorded zero month(s)."
+            if billing_series.explicit_zero_month_count
+            else ""
+        )
+        context.append(
+            f"Recorded billing: {summary.total_units} units / {_inr(summary.total_value or 0)} "
+            f"across {summary.recorded_month_count} of {len(months)} supplied months; "
+            f"latest record {summary.latest_recorded_month}.{extra_zero}"
+        )
+    else:
+        window = f"{months[0]} to {months[-1]}" if months else "the supplied window"
+        context.append(
+            f"No recorded billing in {window}. This may mean no sales or missing records; it is not treated as zero or as debt."
+        )
+    open_commitments = [item for item in commitments if item.status == "open"]
+    overdue = [item for item in open_commitments if item.due_state == "overdue"]
+    if open_commitments:
+        context.append(
+            f"{len(open_commitments)} open follow-up(s) for you here, {len(overdue)} overdue; earliest due {open_commitments[0].due_date}."
+        )
+    else:
+        context.append("No open follow-ups for you at this outlet.")
+    candidates = []
+    if hist_rows:
+        candidates.append((hist_rows[0]["visit_date"], "imported historical record, unverified"))
+    if app_rows:
+        candidates.append((app_rows[0]["visit_date"], "demo app entry"))
+    if candidates:
+        last_date, last_kind = max(candidates)
+        context.append(f"Last recorded visit: {last_date} ({last_kind}).")
+    else:
+        context.append("No recorded visit for you at this outlet.")
+    if outlet["credit_terms_normalized"]:
+        context.append(
+            f"Credit terms: {outlet['credit_terms_normalized']} (terms only; no receivables data supplied, so no outstanding amount is computed)."
+        )
+    else:
+        context.append(
+            "Credit terms not recorded (terms only; no receivables data supplied, so no outstanding amount is computed)."
+        )
+    if outlet["possible_duplicate_of"]:
+        context.append(
+            f"Possible duplicate of {outlet['possible_duplicate_of']} flagged from master data. "
+            "Records are kept separate until the business confirms."
+        )
+
+    return c.OutletBriefResponse(
+        outlet=_outlet_profile(outlet),
+        bdm=bdm,
+        access_basis=access_basis,
+        business_date=business_day.isoformat(),
+        latest_reporting_month=latest_month,
+        billing=billing_series,
+        commitments=commitments,
+        historical_visits=historical_visits,
+        app_visits=app_visits,
+        possible_duplicates=possible_duplicates,
+        quality_flags=quality_flags,
+        conversation_context=context,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Recording demo visits and commitments
+# ---------------------------------------------------------------------------
+
+
+def create_app_visit(
+    conn: sqlite3.Connection, bdm_code: str, payload: c.VisitCreateRequest
+) -> c.VisitCreateResponse:
+    require_bdm(conn, bdm_code)
+    business_day = business_date(conn)
+    outlet_code = payload.outlet_code
+    _require_outlet_access(conn, bdm_code, outlet_code)
+
+    for commitment in payload.commitments:
+        if commitment.due_date < business_day:
+            raise DomainValidationError(
+                f"Commitment due date {commitment.due_date.isoformat()} cannot be before "
+                f"the demo business date ({business_day.isoformat()})."
+            )
+
+    completed_ids: list[int] = []
+    seen_ids: set[int] = set()
+    for cid in payload.completed_commitment_ids:
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            completed_ids.append(cid)
+    for cid in completed_ids:
+        row = conn.execute(
+            "SELECT id, status, bdm_code, outlet_code FROM commitments WHERE id = ?",
+            (cid,),
+        ).fetchone()
+        if row is None:
+            raise DomainValidationError(f"Follow-up {cid} does not exist.")
+        if row["bdm_code"] != bdm_code:
+            raise DomainValidationError(
+                f"Follow-up {cid} belongs to a different demo BDM."
+            )
+        if row["outlet_code"] != outlet_code:
+            raise DomainValidationError(
+                f"Follow-up {cid} belongs to a different outlet."
+            )
+        if row["status"] != "open":
+            raise DomainValidationError(f"Follow-up {cid} is already completed.")
+
+    now = utc_now_iso()
+    created_commitment_ids: list[int] = []
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "INSERT INTO app_visits(visit_ref, bdm_code, outlet_code, visit_date, "
+            "outcome_tag, outcome_note, created_at) VALUES (NULL, ?, ?, ?, ?, ?, ?)",
+            (
+                bdm_code,
+                outlet_code,
+                business_day.isoformat(),
+                payload.outcome_tag,
+                payload.outcome_note,
+                now,
+            ),
+        )
+        visit_id = int(cursor.lastrowid)
+        visit_ref = f"APP-{visit_id:05d}"
+        conn.execute(
+            "UPDATE app_visits SET visit_ref = ? WHERE id = ?", (visit_ref, visit_id)
+        )
+        for commitment in payload.commitments:
+            ccur = conn.execute(
+                "INSERT INTO commitments(commitment_ref, bdm_code, outlet_code, "
+                "source_visit_id, description, due_date, status, created_at, updated_at) "
+                "VALUES (NULL, ?, ?, ?, ?, ?, 'open', ?, ?)",
+                (
+                    bdm_code,
+                    outlet_code,
+                    visit_id,
+                    commitment.description,
+                    commitment.due_date.isoformat(),
+                    now,
+                    now,
+                ),
+            )
+            cid = int(ccur.lastrowid)
+            created_commitment_ids.append(cid)
+            conn.execute(
+                "UPDATE commitments SET commitment_ref = ? WHERE id = ?",
+                (f"FU-{cid:05d}", cid),
+            )
+        for cid in completed_ids:
+            conn.execute(
+                "UPDATE commitments SET status = 'done', completed_at = ?, updated_at = ?, "
+                "completed_visit_id = ?, completion_note = ? WHERE id = ? AND bdm_code = ?",
+                (
+                    now,
+                    now,
+                    visit_id,
+                    f"Resolved during demo visit {visit_ref}",
+                    cid,
+                    bdm_code,
+                ),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    visit_row = conn.execute(
+        "SELECT * FROM app_visits WHERE id = ?", (visit_id,)
+    ).fetchone()
+    assert visit_row is not None
+    visit_item = c.AppVisitItem(
+        id=visit_row["id"],
+        visit_ref=visit_row["visit_ref"],
+        visit_date=visit_row["visit_date"],
+        outcome_tag=visit_row["outcome_tag"],
+        outcome_note=visit_row["outcome_note"],
+        created_at=visit_row["created_at"],
+    )
+
+    def fetch_items(ids: list[int]) -> list[c.CommitmentItem]:
+        if not ids:
+            return []
+        placeholders = ",".join("?" for _ in ids)
+        rows = conn.execute(
+            _COMMITMENT_SELECT + f"WHERE c.id IN ({placeholders}) ORDER BY c.id",
+            tuple(ids),
+        ).fetchall()
+        return [_commitment_item(row, business_day) for row in rows]
+
+    return c.VisitCreateResponse(
+        visit=visit_item,
+        created_follow_ups=fetch_items(created_commitment_ids),
+        completed_follow_ups=fetch_items(completed_ids),
+        message="Outcome recorded in the demo database.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Data quality, bootstrap and manager summary
+# ---------------------------------------------------------------------------
+
+
+def get_data_quality(conn: sqlite3.Connection) -> c.DataQualitySummary:
+    business_day = business_date(conn)
+    _, latest_reporting_month = reporting_months(conn)
+    latest_visit_date = get_meta(conn, "latest_visit_date") or None
+    data_as_of = get_meta(conn, "data_as_of") or None
+
+    def scalar(sql: str, params: tuple[Any, ...] = ()) -> int:
+        row = conn.execute(sql, params).fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+
+    total_outlets = scalar("SELECT COUNT(*) FROM outlets")
+    assigned_outlets = scalar(
+        "SELECT COUNT(*) FROM outlets WHERE territory_status = 'assigned'"
+    )
+    unassigned_outlets_count = scalar(
+        "SELECT COUNT(*) FROM outlets WHERE territory_status <> 'assigned'"
+    )
+    billed_outlets = scalar("SELECT COUNT(DISTINCT outlet_code) FROM billing_monthly")
+    counts = c.DataQualityCounts(
+        total_outlets=total_outlets,
+        assigned_outlets=assigned_outlets,
+        unassigned_outlets=unassigned_outlets_count,
+        outlets_with_recorded_billing=billed_outlets,
+        outlets_without_recorded_billing=total_outlets - billed_outlets,
+        suspected_duplicate_outlets=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE possible_duplicate_of IS NOT NULL"
+        ),
+        historical_visits=scalar("SELECT COUNT(*) FROM historical_visits"),
+        app_visits=scalar("SELECT COUNT(*) FROM app_visits"),
+        billing_rows=scalar("SELECT COUNT(*) FROM billing_monthly"),
+    )
+    missing = c.DataQualityMissing(
+        missing_outlet_names=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE name_missing = 1"
+        ),
+        outlets_without_usable_phone=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE phone_status <> 'valid'"
+        ),
+        outlets_missing_coordinates=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE location_status <> 'present'"
+        ),
+        outlets_status_unknown=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE status_normalization <> 'valid'"
+        ),
+        outlets_credit_terms_unknown=scalar(
+            "SELECT COUNT(*) FROM outlets WHERE credit_status <> 'valid'"
+        ),
+        bdms_without_usable_phone=scalar(
+            "SELECT COUNT(*) FROM bdms WHERE phone_status <> 'valid'"
+        ),
+        visits_without_check_in=scalar(
+            "SELECT COUNT(*) FROM historical_visits WHERE check_in_minutes IS NULL"
+        ),
+        visits_without_duration=scalar(
+            "SELECT COUNT(*) FROM historical_visits WHERE duration_minutes IS NULL"
+        ),
+        visits_without_purpose=scalar(
+            "SELECT COUNT(*) FROM historical_visits WHERE purpose_normalized IS NULL"
+        ),
+        visits_without_remarks=scalar(
+            "SELECT COUNT(*) FROM historical_visits WHERE TRIM(remarks) = ''"
+        ),
+    )
+
+    latest_run = conn.execute(
+        "SELECT id FROM import_runs ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    issue_rows: list[sqlite3.Row] = []
+    issue_counts_by_category: dict[str, int] = {}
+    issue_counts_by_severity: dict[str, int] = {}
+    import_issue_count = 0
+    if latest_run:
+        run_id = latest_run["id"]
+        issue_counts_by_category = {
+            row["category"]: int(row["n"])
+            for row in conn.execute(
+                "SELECT category, COUNT(*) AS n FROM import_issues WHERE run_id = ? "
+                "GROUP BY category ORDER BY category",
+                (run_id,),
+            )
+        }
+        issue_counts_by_severity = {
+            row["severity"]: int(row["n"])
+            for row in conn.execute(
+                "SELECT severity, COUNT(*) AS n FROM import_issues WHERE run_id = ? "
+                "GROUP BY severity ORDER BY severity",
+                (run_id,),
+            )
+        }
+        import_issue_count = sum(issue_counts_by_category.values())
+        issue_rows = conn.execute(
+            "SELECT severity, category, entity, entity_id, detail FROM import_issues "
+            "WHERE run_id = ? ORDER BY id LIMIT 200",
+            (run_id,),
+        ).fetchall()
+
+    dup_rows = conn.execute(
+        "SELECT outlet_code, name, town, possible_duplicate_of, duplicate_evidence, "
+        "assigned_bdm_code FROM outlets WHERE possible_duplicate_of IS NOT NULL "
+        "ORDER BY outlet_code"
+    ).fetchall()
+    unassigned_rows = conn.execute(
+        "SELECT outlet_code, name, town_raw, town, territory_status FROM outlets "
+        "WHERE territory_status <> 'assigned' ORDER BY outlet_code"
+    ).fetchall()
+    if unassigned_rows:
+        note = (
+            f"{len(unassigned_rows)} outlet(s) are in the visible unassigned group because "
+            "their town is unmatched or has no single BDM territory owner. They are excluded "
+            "from BDM territory views."
+        )
+    else:
+        note = (
+            "No unassigned outlets in the current dataset. Any future unmatched town or town "
+            "without one BDM territory owner will appear here and be excluded from BDM territory views."
+        )
+
+    return c.DataQualitySummary(
+        business_date=business_day.isoformat(),
+        latest_reporting_month=latest_reporting_month,
+        latest_visit_date=latest_visit_date,
+        data_as_of=data_as_of,
+        counts=counts,
+        missing=missing,
+        import_issue_count=import_issue_count,
+        issue_counts_by_category=issue_counts_by_category,
+        issue_counts_by_severity=issue_counts_by_severity,
+        issues=[
+            c.ImportIssueItem(
+                severity=row["severity"],
+                category=row["category"],
+                entity=row["entity"],
+                entity_id=row["entity_id"],
+                detail=row["detail"],
+            )
+            for row in issue_rows
+        ],
+        suspected_duplicates=[
+            c.SuspectedDuplicateItem(
+                outlet_code=row["outlet_code"],
+                display_name=_display_name(row["name"], row["outlet_code"]),
+                town=row["town"],
+                possible_duplicate_of=row["possible_duplicate_of"],
+                evidence=_parse_evidence(row["duplicate_evidence"]),
+                assigned_bdm_code=row["assigned_bdm_code"],
+            )
+            for row in dup_rows
+        ],
+        unassigned_outlets=[
+            c.UnassignedOutletItem(
+                outlet_code=row["outlet_code"],
+                display_name=_display_name(row["name"], row["outlet_code"]),
+                town_raw=row["town_raw"],
+                town=row["town"],
+                territory_status=row["territory_status"],
+            )
+            for row in unassigned_rows
+        ],
+        unassigned_town_note=note,
+    )
+
+
+def get_bootstrap(conn: sqlite3.Connection) -> c.BootstrapResponse:
+    business_day = business_date(conn)
+    months, latest_month = reporting_months(conn)
+    total_outlets = int(conn.execute("SELECT COUNT(*) FROM outlets").fetchone()[0])
+    billed_outlets = int(
+        conn.execute("SELECT COUNT(DISTINCT outlet_code) FROM billing_monthly").fetchone()[0]
+    )
+    counts = c.BootstrapCounts(
+        bdms=int(conn.execute("SELECT COUNT(*) FROM bdms").fetchone()[0]),
+        outlets=total_outlets,
+        assigned_outlets=int(
+            conn.execute(
+                "SELECT COUNT(*) FROM outlets WHERE territory_status = 'assigned'"
+            ).fetchone()[0]
+        ),
+        unassigned_outlets=int(
+            conn.execute(
+                "SELECT COUNT(*) FROM outlets WHERE territory_status <> 'assigned'"
+            ).fetchone()[0]
+        ),
+        outlets_with_recorded_billing=billed_outlets,
+        outlets_without_recorded_billing=total_outlets - billed_outlets,
+        billing_rows=int(
+            conn.execute("SELECT COUNT(*) FROM billing_monthly").fetchone()[0]
+        ),
+        historical_visits=int(
+            conn.execute("SELECT COUNT(*) FROM historical_visits").fetchone()[0]
+        ),
+        app_visits=int(conn.execute("SELECT COUNT(*) FROM app_visits").fetchone()[0]),
+        suspected_duplicate_outlets=int(
+            conn.execute(
+                "SELECT COUNT(*) FROM outlets WHERE possible_duplicate_of IS NOT NULL"
+            ).fetchone()[0]
+        ),
+    )
+    return c.BootstrapResponse(
+        demo_auth_notice=DEMO_AUTH_NOTICE,
+        data_notice=DATA_NOTICE,
+        latest_reporting_month=latest_month,
+        latest_visit_date=get_meta(conn, "latest_visit_date") or None,
+        data_as_of=get_meta(conn, "data_as_of") or None,
+        business_date=business_day.isoformat(),
+        bdms=[_bm_summary(row) for row in list_bdms(conn)],
+        outcome_tags=[c.OutcomeTagOption(value=value, label=label) for value, label in OUTCOME_TAGS],
+        counts=counts,
+    )
+
+
+def get_manager_summary(conn: sqlite3.Connection) -> c.ManagerSummaryResponse:
+    business_day = business_date(conn)
+    _, latest_month = reporting_months(conn)
+    data_quality = get_data_quality(conn)
+    territories: list[c.TerritoryManagerRow] = []
+    for bdm in list_bdms(conn):
+        code = bdm["bdm_code"]
+        territories.append(
+            c.TerritoryManagerRow(
+                bdm_code=code,
+                name=bdm["name"],
+                territory=bdm["territory"],
+                territory_raw=bdm["territory_raw"],
+                territory_outlets=int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM outlets WHERE assigned_bdm_code = ?", (code,)
+                    ).fetchone()[0]
+                ),
+                historical_visits_imported=int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM historical_visits WHERE bdm_code = ?", (code,)
+                    ).fetchone()[0]
+                ),
+                app_visits_recorded=int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM app_visits WHERE bdm_code = ?", (code,)
+                    ).fetchone()[0]
+                ),
+                open_follow_ups=int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM commitments WHERE bdm_code = ? AND status = 'open'",
+                        (code,),
+                    ).fetchone()[0]
+                ),
+                overdue_follow_ups=int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM commitments WHERE bdm_code = ? AND status = 'open' "
+                        "AND due_date < ?",
+                        (code, business_day.isoformat()),
+                    ).fetchone()[0]
+                ),
+            )
+        )
+    return c.ManagerSummaryResponse(
+        business_date=business_day.isoformat(),
+        latest_reporting_month=latest_month,
+        latest_visit_date=get_meta(conn, "latest_visit_date") or None,
+        data_as_of=get_meta(conn, "data_as_of") or None,
+        demo_auth_notice=(
+            "Manager view is a shared demo screen with no production access control or login."
+        ),
+        territories=territories,
+        data_quality=data_quality,
+    )

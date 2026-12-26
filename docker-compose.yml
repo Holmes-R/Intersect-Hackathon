@@ -1,0 +1,48 @@
+name: visit-companion
+
+services:
+  api:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_PATH: /data/visit_companion.db
+      DATASET_DIR: /dataset
+      # Optional demo-only override of the business date (YYYY-MM-DD), e.g.
+      #   DEMO_BUSINESS_DATE=2026-08-10 docker compose up -d
+      DEMO_BUSINESS_DATE: ${DEMO_BUSINESS_DATE:-}
+      # Set to 1 to force a source re-import on the next start. User-entered
+      # demo visits and follow-ups are preserved either way:
+      #   FORCE_REIMPORT=1 docker compose up -d
+      FORCE_REIMPORT: ${FORCE_REIMPORT:-0}
+    volumes:
+      # Persistent user data. Survives ordinary restarts and rebuilds.
+      # Only `docker compose down -v` (or manually removing the volume) resets it.
+      - visit_data:/data
+      # Supplied CSVs are mounted read-only and never modified by the app.
+      - ./Dataset:/dataset:ro
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  web:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  visit_data:
