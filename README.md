@@ -224,6 +224,28 @@ Run backend tests with `python -m pytest -q` from `backend/` (uses temporary dat
 - **Duplicate scope edge cases:** a BDM can access cross-territory outlets only if they already have a record there; browsing or searching outside that is not supported. Priority quartile thresholds are computed within the current scope (My territory vs Include linked).
 - **No external services or CDNs:** the frontend bundles everything locally and uses system fonts, so the UI is fully self-contained.
 
+## What we would do next
+
+1. **Pilot the BDM workflow in the field (2–3 BDMs, one territory).** Time a real counter visit with the phone in hand, review whether the five type-specific prompts are the right five with sales leadership, and measure whether the brief and follow-up capture save the BDM time. Anything the BDM skips under pressure should be redesigned before it reaches the manager dashboard.
+2. **Connect receivables and payment records from the ERP/ledger.** The supplied files contain no outstanding balances, so the app deliberately records only a collection *discussion*. With a real ledger feed, show verified outstanding amounts and payment postings next to the visit, with clear “as of” timestamps.
+3. **Replace demo identity with real authentication and audit.** Per-BDM login, role permissions (BDM vs manager vs admin), immutable audit trail for edits/voids, and secure handling of any personal data. The `X-Demo-BDM` selector is not production access control.
+4. **Make it offline-first for dead zones.** The current browser draft only recovers in-progress visits after a refresh and saving requires the API. Next would be an encrypted local queue, background sync, idempotent server ids (already in place), conflict handling and a clear sync status on every visit.
+5. **Improve outlet identification for shared-wall markets such as Madurai.** Combine verified outlet coordinates/trade licence details, an owner-confirmed check or one-time outlet setup, and a duplicate/shared-premises review workflow. Keep suspected duplicates separate until the business confirms; do not rely on a static QR label alone as proof of a visit.
+6. **Add visit corrections and manager review.** A BDM should be able to request an edit/void for a mistaken entry with an audit reason, and a manager should be able to review flagged anomalies (for example repeated short visits or repeated manual confirmations) without turning the tool into surveillance.
+7. **Beat planning and follow-up reminders.** Turn the ordered My Day plan into a weekly beat with route-aware grouping and reminders, while keeping the planning rules transparent and configurable. Track follow-up SLA and coverage of priority outlets, not just visit counts.
+8. **Production data operations.** Add CSV validation preview before import, duplicate resolution for the 23 flagged outlets, monitoring/alerts for missing monthly billing rows, and a small analytics layer for territory trends with no invented potential or recovery revenue.
+
+## Demo video outline (about five minutes)
+
+The submission video can be recorded from a clean `docker compose up --build` start. Suggested flow:
+
+1. **0:00–0:40 — Problem and approach.** BDM first; visit logs are self-reported; ~800 outlets, ~290 billing in a month. Show the one-command start and open `http://localhost:8080`.
+2. **0:40–1:30 — Select BDM012 (Yuvaraj, Salem).** Point out the separate demo business date (`01 Aug 2026`) and billing reporting month (`Jul 2026`), then show My Day suggestions and plain-language reasons. Add **OA0008** to the plan.
+3. **1:30–2:30 — Open OA0008, one supplied row.** Show the June 2026 **51 units** → July 2026 **33 units** decline (−18 units, **35.3%**), the six-month history, missing-vs-explicit-zero honesty, latest recorded visit `V03223` labelled imported/self-reported/unverified, and open commitments from new visits shown separately.
+4. **2:30–3:40 — Guided workflow.** Confirm OA0008 with its printable QR label (or clearly labelled demo alternative if the camera is unavailable), record a conversation with the five proposed prompts (mention they are proposed, not supplied policy), select order interest and collection discussion, agree an action/responsible person/date, and save. Show the summary with separate evidence signals and limitations.
+5. **3:40–4:30 — Challenge the evidence.** Re-open the brief or My Day; show the saved visit/follow-up. Explain that static QR and optional location are supporting signals, not proof of a conversation — the Madurai shared-wall problem cannot be solved by a label alone.
+6. **4:30–5:00 — What we deliberately left out.** No receivable/outstanding balance or verified payment calculation, because the supplied CSVs contain no receivables records and credit terms are not debt. Also mention no full offline sync and next steps in the README.
+
 ## API and data notes
 
 - API reference: [`docs/API.md`](docs/API.md) — base URL `/api`, interactive docs at `/api/docs` (OpenAPI JSON at `/api/openapi.json`) when the API is running.

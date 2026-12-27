@@ -26,6 +26,12 @@ The running application itself does **not** call any LLM or AI service. My Day s
 - No fake customers, orders, payments, outstanding balances, competitor data or recovery revenue figures were added to the dataset.
 - No machine-learning model, prediction or generative feature is included in the application.
 
+## One specific place the AI was wrong, and how it was caught
+
+During Playwright end-to-end verification of the guided visit workflow, the AI's first version of the UI showed “Visit saved” only as a small kicker label while the actual heading was just the outlet name. The AI's own E2E test waited for a heading named “Visit saved”, so it timed out after saving a real visit. The failure was caught in the Playwright timeout log (with the saved visit confirmed by the API). We fixed the page heading to read `Visit saved: <outlet name>`, changed the test to assert against the explicit `.workflow-summary-card` summary, and re-ran the flow successfully. A separate verification run also caught the AI writing a second click on a button that had correctly become disabled during save; we replaced that test step with a synchronous double-click to prove the duplicate guard instead of weakening the button state.
+
+I also missed the required `AI-USAGE.md` file in the first submission pass. The human reviewer asked where it was, and that prompt led to this file being added.
+
 ## Verification notes
 
 - Backend test suite: `67 passed` (`pytest -q`).
