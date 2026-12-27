@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
@@ -30,6 +31,7 @@ from .service import (
     get_my_day,
     get_outlet_brief,
     get_queue,
+    get_visit_detail,
     get_workflow_context,
     list_follow_ups,
     remove_from_plan,
@@ -313,6 +315,16 @@ def create_visit(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/visits/{visit_id}", response_model=c.WorkflowVisitResponse)
+def visit_detail(
+    visit_id: int, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.WorkflowVisitResponse:
+    try:
+        return get_visit_detail(conn, bdm_code, visit_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.patch("/api/follow-ups/{commitment_id}", response_model=c.CommitmentItem)
 def update_commitment(
     commitment_id: int,
@@ -334,5 +346,20 @@ def data_quality(conn: DbDep) -> c.DataQualitySummary:
 
 
 @app.get("/api/manager/summary", response_model=c.ManagerSummaryResponse)
-def manager_summary(conn: DbDep) -> c.ManagerSummaryResponse:
-    return get_manager_summary(conn)
+def manager_summary(
+    conn: DbDep,
+    bdm_code: Optional[str] = Query(default=None, max_length=32),
+    territory: Optional[str] = Query(default=None, max_length=100),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+) -> c.ManagerSummaryResponse:
+    try:
+        return get_manager_summary(
+            conn,
+            bdm_code=bdm_code,
+            territory=territory,
+            date_from=date_from,
+            date_to=date_to,
+        )
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

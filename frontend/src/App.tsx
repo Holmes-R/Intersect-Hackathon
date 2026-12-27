@@ -8,6 +8,7 @@ import { SelectBdmPage } from "./pages/SelectBdmPage";
 import { TodayPage } from "./pages/TodayPage";
 import { OutletBriefPage } from "./pages/OutletBriefPage";
 import { FollowUpsPage } from "./pages/FollowUpsPage";
+import { VisitDetailPage } from "./pages/VisitDetailPage";
 import { ManagerPage } from "./pages/ManagerPage";
 import { LabelsPage } from "./pages/LabelsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -109,6 +110,7 @@ export default function App() {
           path="/follow-ups"
           element={requireBdm(<FollowUpsPage bootstrap={bootstrap} bdm={selectedBdm!} />)}
         />
+        <Route path="/visits/:visitId" element={requireBdm(<VisitDetailPage />)} />
         <Route path="/labels" element={requireBdm(<LabelsPage bdm={selectedBdm!} />)} />
         <Route
           path="/manager"

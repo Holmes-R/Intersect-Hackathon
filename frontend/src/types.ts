@@ -184,6 +184,8 @@ export interface CommitmentItem {
   outlet_name: string;
   outlet_display_name: string;
   bdm_code: string;
+  bdm_name?: string | null;
+  territory?: string | null;
   description: string;
   due_date: string;
   status: "open" | "done";
@@ -194,6 +196,9 @@ export interface CommitmentItem {
   completed_at: string | null;
   completion_note: string | null;
   responsible_person?: string | null;
+  previous_due_date?: string | null;
+  reschedule_reason?: string | null;
+  rescheduled_at?: string | null;
   source_visit_id: number | null;
   source_visit_ref: string | null;
 }
@@ -347,6 +352,8 @@ export interface MyDayCounts {
   reactivation_suggestion_count: number;
   follow_up_suggestion_count: number;
   dismissed_count: number;
+  due_follow_up_count: number;
+  overdue_follow_up_count: number;
 }
 
 export interface MyDayResponse {
@@ -364,6 +371,7 @@ export interface MyDayResponse {
   suggestions: OutletSuggestion[];
   dismissed_suggestions: OutletSuggestion[];
   available_outlets: OutletPickerItem[];
+  due_follow_ups: CommitmentItem[];
 }
 
 export interface UnitComparison {
@@ -572,6 +580,9 @@ export interface FollowUpsResponse {
   bdm: BdmSummary;
   business_date: string;
   open: CommitmentItem[];
+  due_today: CommitmentItem[];
+  overdue: CommitmentItem[];
+  upcoming: CommitmentItem[];
   completed: CommitmentItem[];
 }
 
@@ -599,6 +610,7 @@ export interface FollowUpUpdateRequest {
   action: "complete" | "reschedule";
   due_date?: string;
   completion_note?: string;
+  reschedule_reason?: string;
 }
 
 export interface ImportIssueItem {
@@ -679,6 +691,69 @@ export interface TerritoryManagerRow {
   overdue_follow_ups: number;
 }
 
+export interface ManagerFilters {
+  bdm_code?: string;
+  territory?: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface ManagerAppliedFilters {
+  bdm_code: string | null;
+  territory: string | null;
+  date_from: string | null;
+  date_to: string | null;
+}
+
+export interface ManagerOutcomeCount {
+  outcome: string;
+  label: string;
+  count: number;
+  share_pct: number | null;
+}
+
+export interface ManagerVisitItem {
+  visit_id: number;
+  visit_ref: string;
+  visit_date: string;
+  created_at: string;
+  bdm_code: string;
+  bdm_name: string;
+  territory: string | null;
+  outlet_code: string;
+  outlet_name: string;
+  outlet_display_name: string;
+  town: string | null;
+  outcome: WorkflowOutcome | null;
+  outcome_label: string;
+  outcome_note: string;
+  blocker: string | null;
+  order_interest_label: string | null;
+  collection_discussion_label: string | null;
+  collection_note: string | null;
+  agreed_action: string | null;
+  responsible_person: string | null;
+  follow_up_date: string | null;
+  evidence: EvidenceSignal[];
+  follow_ups: CommitmentItem[];
+  source_label: string;
+  record_type: "structured_demo_visit";
+}
+
+export interface ManagerAttentionOutlet {
+  outlet_code: string;
+  outlet_name: string;
+  outlet_display_name: string;
+  town: string | null;
+  bdm_code: string;
+  bdm_name: string;
+  territory: string | null;
+  open_commitments: number;
+  overdue_commitments: number;
+  due_today_commitments: number;
+  earliest_due_date: string;
+}
+
 export interface ManagerSummaryResponse {
   business_date: string;
   latest_reporting_month: string | null;
@@ -687,6 +762,20 @@ export interface ManagerSummaryResponse {
   demo_auth_notice: string;
   territories: TerritoryManagerRow[];
   data_quality: DataQualitySummary;
+  applied_filters: ManagerAppliedFilters;
+  available_territories: string[];
+  filter_note: string;
+  structured_visit_note: string;
+  attention_definition: string;
+  structured_visits_recorded: number;
+  structured_visits_returned: number;
+  structured_visits_truncated: boolean;
+  structured_visits_by_outcome: ManagerOutcomeCount[];
+  structured_visits: ManagerVisitItem[];
+  historical_visits_imported_in_scope: number;
+  open_commitments: CommitmentItem[];
+  overdue_commitments: CommitmentItem[];
+  outlets_needing_attention: ManagerAttentionOutlet[];
 }
 
 export interface HealthResponse {

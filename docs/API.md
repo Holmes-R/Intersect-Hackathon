@@ -27,6 +27,7 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `GET` | `/api/outlets/{outlet_code}/workflow` | `X-Demo-BDM` | Central field-workflow configuration/context for an accessible outlet (QR payload, outcomes, prompts, options). |
 | `POST` | `/api/workflow/validate-qr` | `X-Demo-BDM` | Validate a scanned/entered outlet QR payload against the selected outlet. |
 | `POST` | `/api/visits/workflow` | `X-Demo-BDM` | Save a guided workflow visit + optional follow-up transactionally, idempotently by `client_request_id`. |
+| `GET` | `/api/visits/{visit_id}` | `X-Demo-BDM` | Read-only detail for a structured demo visit owned by the selected BDM, with the same summary/evidence shape. |
 | `GET` | `/api/my-day` | `X-Demo-BDM` | My Day workspace: period context, rule info, saved plan, active suggestions, dismissed suggestions and accessible outlet picker. |
 | `PUT` | `/api/my-day/rules` | `X-Demo-BDM` | Save the selected BDM's rule thresholds and return the recalculated My Day response. |
 | `POST` | `/api/my-day/plan` | `X-Demo-BDM` | Add one accessible outlet to today's plan (idempotent). |
@@ -34,11 +35,11 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `DELETE` | `/api/my-day/plan/{outlet_code}` | `X-Demo-BDM` | Remove an outlet from today's plan and renumber positions. |
 | `POST` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Dismiss an active suggestion (BDM override) with an optional note. |
 | `DELETE` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Restore a previously dismissed suggestion. |
-| `GET` | `/api/follow-ups` | `X-Demo-BDM` | Open and recently completed follow-ups for the selected BDM. |
+| `GET` | `/api/follow-ups` | `X-Demo-BDM` | Grouped overdue, due-today, upcoming, open and 25 most recently completed follow-ups for the selected BDM. |
 | `POST` | `/api/visits` | `X-Demo-BDM` | Legacy simple demo visit endpoint, optionally creating and/or resolving follow-ups in one transaction (the UI uses the guided workflow endpoint). |
-| `PATCH` | `/api/follow-ups/{id}` | `X-Demo-BDM` | Complete or reschedule one of the selected BDM's follow-ups. |
+| `PATCH` | `/api/follow-ups/{id}` | `X-Demo-BDM` | Complete (required short outcome) or reschedule (required new date + reason) one of the selected BDM's open follow-ups. |
 | `GET` | `/api/data-quality` | none | Shared data-quality summary: counts, missing fields, unassigned outlets, suspected duplicates, latest import issues. |
-| `GET` | `/api/manager/summary` | none | Shared manager view: per-territory totals plus the full data-quality summary. |
+| `GET` | `/api/manager/summary` | none | Shared read-only manager view: filterable field activity (structured visits/outcomes/evidence, open/overdue commitments, attention outlets), per-territory totals and the full data-quality summary. Optional query params `bdm_code`, `territory`, `date_from`, `date_to`. |
 
 ### `GET /api/outlets`
 
@@ -186,7 +187,8 @@ Response (`MyDayResponse`):
 - `bdm`, `business_date`, `business_date_notice`, `latest_reporting_month`, `reporting_months[]`, `reporting_period_label`, `data_as_of`: who/where and the separate demo planning clock vs dataset reporting period.
 - `planning_notice`: explicit statement that suggestions are deterministic rules (not machine learning) and that absence of billing rows is not zero.
 - `rule_info`: `settings` (current thresholds), `defaults`, `recent_months_effective`, `recent_window_months[]`, `prior_window_months[]`, `definitions[]` (`code`, `label`, `category`, `summary`, `effective_rule`, `points`, `data_note`) and `settings_note` (“not machine learning”).
-- `counts`: `territory_outlets`, `accessible_outlets`, `linked_outlets`, `planned_count`, `suggestion_count`, `reactivation_suggestion_count`, `follow_up_suggestion_count`, `dismissed_count`.
+- `counts`: `territory_outlets`, `accessible_outlets`, `linked_outlets`, `planned_count`, `suggestion_count`, `reactivation_suggestion_count`, `follow_up_suggestion_count`, `dismissed_count`, `due_follow_up_count` (open overdue + due today), `overdue_follow_up_count` (subset overdue).
+- `due_follow_ups[]` (`CommitmentItem`): open commitments due on or before the demo business date (overdue first, then due today), for the My Day "Follow-up actions due" section.
 - `plan[]` (`PlanItem`): ordered by `position`; each has `position`, `plan_date`, `source` (`suggested` | `manual`), `added_at`, `updated_at`, `outlet` (`OutletPickerItem`), `priority_score`, `is_reactivation`, and current `reasons[]` recalculated under current settings.
 - `suggestions[]` (`OutletSuggestion`): active suggestions not already in the plan or dismissed. Sorted reactivation first, then descending `priority_score`, then outlet code. Each has `outlet`, `priority_score`, `is_reactivation`, `has_follow_up`, `reasons[]` (`rule_code`, `rule_label`, `category` = `follow_up` | `reactivation`, `explanation`, `supporting_values[]` of `label`/`value`, `points`).
 - `dismissed_suggestions[]`: suggestions currently dismissed by this BDM (most recently dismissed first) with `dismissed_at` and optional `dismiss_note`.
@@ -252,7 +254,7 @@ Errors: `401`; `404` outlet outside the selected BDM's accessible scope.
 
 ### `GET /api/follow-ups`
 
-Response (`FollowUpsResponse`): `bdm`, `business_date`, `open[]` sorted by due date then id, `completed[]` up to the 25 most recently completed. Each `CommitmentItem` has `id`, `commitment_ref` (`FU-00001`), outlet code/name/display name, `description`, `due_date`, `status` (`open` | `done`), `due_state` (`overdue` | `due_today` | `upcoming` | `completed`), `days_until_due`, timestamps, optional completion fields and optional source visit ref.
+Response (`FollowUpsResponse`): `bdm`, `business_date`, grouped lists `overdue[]` (open due before business date), `due_today[]` (open due on business date), `upcoming[]` (open due after business date), `open[]` (all open sorted by due date then id), and `completed[]` up to the 25 most recently completed. Each `CommitmentItem` has `id`, `commitment_ref` (`FU-00001`), outlet code/name/display name, optional `bdm_name`/`territory`, `description`, `due_date`, `status` (`open` | `done`), `due_state` (`overdue` | `due_today` | `upcoming` | `completed`), `days_until_due`, timestamps, optional `responsible_person`, completion fields (`completion_note`, `completed_at`), reschedule audit fields (`previous_due_date`, `reschedule_reason`, `rescheduled_at`) and optional originating structured visit `source_visit_id`/`source_visit_ref`.
 
 Errors: `401`.
 
@@ -290,27 +292,42 @@ Complete:
 { "action": "complete", "completion_note": "Price list shared" }
 ```
 
-- Optional `completion_note` ≤ 500 chars.
-- Sets `status = done`, `completed_at`, `updated_at`. Completing an already completed follow-up returns it unchanged (idempotent).
+- `completion_note` is **required** (non-blank after trimming, ≤ 500 chars) and stored as the self-reported outcome of the action.
+- Sets `status = done`, `completed_at`, `updated_at`. Completing an already completed follow-up returns it unchanged (idempotent); the original outcome is kept.
+- Reschedule fields sent with `complete` are rejected (`422`).
 
 Reschedule:
 
 ```json
-{ "action": "reschedule", "due_date": "2026-08-10" }
+{
+  "action": "reschedule",
+  "due_date": "2026-08-10",
+  "reschedule_reason": "Owner asked to move the visit to Monday"
+}
 ```
 
-- `due_date` is required and must be ≥ demo business date; only open follow-ups can be rescheduled.
+- `due_date` is required, must be ≥ demo business date and must differ from the current due date; only open follow-ups can be rescheduled.
+- `reschedule_reason` is required (non-blank, ≤ 500 chars). The previous due date is stored in `previous_due_date`, the reason in `reschedule_reason`, and the system-clock audit timestamp in `rescheduled_at`.
+- Completion fields sent with `reschedule` are rejected (`422`).
 
 Response `200` (`CommitmentItem`).
 
-Errors: `401`; `404` not found for this BDM; `422` missing date, date before business date, rescheduling a completed follow-up, or validation failure.
+Errors: `401`; `404` not found for this BDM; `422` missing/blank completion outcome or reschedule reason, missing or unchanged date, date before business date, cross-action fields, rescheduling a completed follow-up, or validation failure.
 
 ### `GET /api/manager/summary` and `GET /api/data-quality`
 
-No authentication; shared unscoped demo views with explicit notices.
+No authentication; shared unscoped read-only demo views with explicit notices (not production access control).
 
-- Manager response: `business_date`, `latest_reporting_month`, `latest_visit_date`, `data_as_of`, `demo_auth_notice`, `territories[]` (`bdm_code`, `name`, `territory`, `territory_raw`, `territory_outlets`, `historical_visits_imported`, `app_visits_recorded`, `open_follow_ups`, `overdue_follow_ups`) and `data_quality`.
+`GET /api/manager/summary` optional query parameters: `bdm_code` (must match an imported BDM code), `territory` (case-insensitive match against a normalized BDM territory), `date_from` and `date_to` (ISO dates, `date_from <= date_to`). Unknown BDM/territory or a reversed date range returns `422` with a clear message. The date range applies to structured and imported visit dates and to follow-up due dates; with no dates filter all dates are included.
+
+- Manager response: `business_date`, `latest_reporting_month`, `latest_visit_date`, `data_as_of`, `demo_auth_notice`, `territories[]` (`bdm_code`, `name`, `territory`, `territory_raw`, `territory_outlets`, `historical_visits_imported`, `app_visits_recorded`, `open_follow_ups`, `overdue_follow_ups`), `data_quality`, `applied_filters` (`bdm_code`, `territory`, `date_from`, `date_to`), `available_territories[]`, and definition strings `filter_note`, `structured_visit_note`, `attention_definition`.
+- Field activity fields: `structured_visits_recorded` (count in filter), `structured_visits_returned`, `structured_visits_truncated` (lists are capped at 200 most recent; total is not truncated), `structured_visits_by_outcome[]` (`outcome`, `label`, `count`, `share_pct` over `structured_visits_recorded`; `null` when denominator is 0), `structured_visits[]` (`ManagerVisitItem`: visit/outlet/BDM/territory identity, outcome + label, note, blocker, order interest label, collection discussion label/note, agreed action, responsible person, follow-up date, `evidence[]` with separate signals/limitations, `follow_ups[]`, `source_label`, `record_type = "structured_demo_visit"`), `historical_visits_imported_in_scope` (imported self-reported rows counted separately, never added to structured totals), `open_commitments[]` (all open commitments with due date in filter, including overdue), `overdue_commitments[]` (subset due before business date), and `outlets_needing_attention[]` (`outlet_code`, names, town, BDM/territory, `open_commitments`, `overdue_commitments`, `due_today_commitments`, `earliest_due_date`; outlets with ≥1 open commitment overdue or due today in filter).
+- Structured visits are only records saved through this demo app's guided workflow. They are self-reported ("visit recorded" ≠ "visit verified"). Earlier legacy demo visits with no workflow outcome are reported separately as `legacy_no_workflow_outcome` rather than dropped or forced into a workflow outcome. No leaderboard, trust score, fraud accusation, revenue attribution or AI advice is computed.
 - Data-quality response: derived dates, `counts`, `missing` counts, `import_issue_count`, counts by category/severity, latest import run's `issues[]` (max 200 returned), all `suspected_duplicates[]`, `unassigned_outlets[]` and `unassigned_town_note`.
+
+### `GET /api/visits/{visit_id}`
+
+Returns a structured demo visit record for the selected `X-Demo-BDM`, using the same `WorkflowVisitResponse` summary/evidence shape as the workflow save response (with `summary` including outcome, blocker, order interest, collection discussion, agreed action, responsible person, follow-up date, separately labelled evidence signals and limitations, and `created_follow_ups`). Only the BDM who owns the visit can read it; visits owned by another BDM or unknown ids return `404`. Missing/unknown `X-Demo-BDM` returns `401`.
 
 ## Notable status codes
 
@@ -318,6 +335,6 @@ No authentication; shared unscoped demo views with explicit notices.
 | --- | --- |
 | `200` / `201` | Success / created visit (workflow replay returns `200` with `idempotent_replay: true`; new workflow save returns `201`) |
 | `401` | Missing or unknown `X-Demo-BDM` header on a scoped endpoint (demo auth notice in `detail`) |
-| `404` | Outlet outside the selected BDM's demo scope, follow-up not owned by the selected BDM, or unknown code |
-| `422` | Domain rule violation (past due date, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings, invalid/mismatched/unknown QR label, incomplete workflow conversation fields, conversation fields on an unsuccessful outcome, partial follow-up triplet, location-field pairing, id reused for another outlet) or request schema validation |
+| `404` | Outlet outside the selected BDM's demo scope, follow-up/visit not owned by the selected BDM, or unknown code/id |
+| `422` | Domain rule violation (past/unchanged due date, missing/blank completion outcome or reschedule reason, cross-action fields, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings, invalid/mismatched/unknown QR label, incomplete workflow conversation fields, conversation fields on an unsuccessful outcome, partial follow-up triplet, location-field pairing, id reused for another outlet, unknown manager filter or reversed date range) or request schema validation |
 | `500` | Unexpected local database error (logged server-side; generic message returned) |

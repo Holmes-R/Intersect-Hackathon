@@ -647,16 +647,23 @@ def _commitment_item(row: sqlite3.Row, business_day: date) -> c.CommitmentItem:
         completed_at=row["completed_at"],
         completion_note=row["completion_note"],
         responsible_person=row["responsible_person"] if "responsible_person" in row.keys() else None,
+        previous_due_date=row["previous_due_date"] if "previous_due_date" in row.keys() else None,
+        reschedule_reason=row["reschedule_reason"] if "reschedule_reason" in row.keys() else None,
+        rescheduled_at=row["rescheduled_at"] if "rescheduled_at" in row.keys() else None,
         source_visit_id=row["source_visit_id"],
         source_visit_ref=row["source_visit_ref"],
+        bdm_name=row["bdm_name"] if "bdm_name" in row.keys() else None,
+        territory=row["bdm_territory"] if "bdm_territory" in row.keys() else None,
     )
 
 
 _COMMITMENT_SELECT = (
-    "SELECT c.*, o.name AS outlet_name, av.visit_ref AS source_visit_ref "
+    "SELECT c.*, o.name AS outlet_name, av.visit_ref AS source_visit_ref, "
+    "b.name AS bdm_name, b.territory AS bdm_territory "
     "FROM commitments c "
     "JOIN outlets o ON o.outlet_code = c.outlet_code "
     "LEFT JOIN app_visits av ON av.id = c.source_visit_id "
+    "JOIN bdms b ON b.bdm_code = c.bdm_code "
 )
 
 
@@ -674,10 +681,14 @@ def list_follow_ups(conn: sqlite3.Connection, bdm_code: str) -> c.FollowUpsRespo
         "ORDER BY c.completed_at DESC, c.id DESC LIMIT 25",
         (bdm_code,),
     ).fetchall()
+    open_items = [_commitment_item(row, business_day) for row in open_rows]
     return c.FollowUpsResponse(
         bdm=_bm_summary(bdm_row),
         business_date=business_day.isoformat(),
-        open=[_commitment_item(row, business_day) for row in open_rows],
+        open=open_items,
+        due_today=[item for item in open_items if item.due_state == "due_today"],
+        overdue=[item for item in open_items if item.due_state == "overdue"],
+        upcoming=[item for item in open_items if item.due_state == "upcoming"],
         completed=[_commitment_item(row, business_day) for row in done_rows],
     )
 
@@ -702,13 +713,25 @@ def update_follow_up(
         if row["status"] != "open":
             raise DomainValidationError("Completed follow-ups cannot be rescheduled.")
         assert payload.due_date is not None
+        assert payload.reschedule_reason is not None
         if payload.due_date < business_day:
             raise DomainValidationError(
                 f"Due date cannot be before the demo business date ({business_day.isoformat()})."
             )
+        if payload.due_date == date.fromisoformat(row["due_date"]):
+            raise DomainValidationError("Choose a new due date that differs from the current due date.")
         conn.execute(
-            "UPDATE commitments SET due_date = ?, updated_at = ? WHERE id = ? AND bdm_code = ?",
-            (payload.due_date.isoformat(), now, commitment_id, bdm_code),
+            "UPDATE commitments SET previous_due_date = due_date, due_date = ?, "
+            "reschedule_reason = ?, rescheduled_at = ?, updated_at = ? "
+            "WHERE id = ? AND bdm_code = ?",
+            (
+                payload.due_date.isoformat(),
+                payload.reschedule_reason,
+                now,
+                now,
+                commitment_id,
+                bdm_code,
+            ),
         )
         conn.commit()
     else:
@@ -1840,6 +1863,14 @@ def get_my_day(conn: sqlite3.Connection, bdm_code: str) -> c.MyDayResponse:
             ),
         )
     ]
+    due_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.bdm_code = ? AND c.status = 'open' AND c.due_date <= ? "
+        "ORDER BY c.due_date ASC, c.id ASC",
+        (bdm_code, business_day.isoformat()),
+    ).fetchall()
+    due_follow_ups = [_commitment_item(row, business_day) for row in due_rows]
+
     territory_in_scope = len(ctx["territory_codes"] & set(snapshots))
     counts = c.MyDayCounts(
         territory_outlets=territory_in_scope,
@@ -1854,6 +1885,10 @@ def get_my_day(conn: sqlite3.Connection, bdm_code: str) -> c.MyDayResponse:
             1 for item in suggestions if item.has_follow_up
         ),
         dismissed_count=len(dismissed_suggestions),
+        due_follow_up_count=len(due_follow_ups),
+        overdue_follow_up_count=sum(
+            1 for item in due_follow_ups if item.due_state == "overdue"
+        ),
     )
 
     return c.MyDayResponse(
@@ -1871,6 +1906,7 @@ def get_my_day(conn: sqlite3.Connection, bdm_code: str) -> c.MyDayResponse:
         suggestions=suggestions,
         dismissed_suggestions=dismissed_suggestions,
         available_outlets=available_outlets,
+        due_follow_ups=due_follow_ups,
     )
 
 
@@ -2651,41 +2687,17 @@ def validate_qr_payload(
     )
 
 
-def _workflow_visit_response(
-    conn: sqlite3.Connection,
-    bdm_code: str,
-    visit_id: int,
-    business_day: date,
-    *,
-    idempotent_replay: bool,
-) -> c.WorkflowVisitResponse:
-    row = conn.execute(
-        "SELECT av.*, o.name AS outlet_name, o.town AS outlet_town, "
-        "o.owner_name AS outlet_owner, o.outlet_type AS outlet_type "
-        "FROM app_visits av JOIN outlets o ON o.outlet_code = av.outlet_code "
-        "WHERE av.id = ? AND av.bdm_code = ?",
-        (visit_id, bdm_code),
-    ).fetchone()
-    if row is None:
-        raise LookupError("Visit not found for this demo BDM.")
+def _visit_outcome_label(row: sqlite3.Row) -> tuple[Optional[str], str]:
+    workflow_outcome = row["workflow_outcome"] if "workflow_outcome" in row.keys() else None
+    if workflow_outcome:
+        return workflow_outcome, wc.OUTCOME_LABELS.get(workflow_outcome, workflow_outcome)
+    outcome_tag = row["outcome_tag"] if "outcome_tag" in row.keys() else None
+    tag_labels = dict(OUTCOME_TAGS)
+    return None, tag_labels.get(outcome_tag, "Visit outcome")
 
-    created_rows = conn.execute(
-        _COMMITMENT_SELECT
-        + "WHERE c.source_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
-        (visit_id, bdm_code),
-    ).fetchall()
-    created = [_commitment_item(item, business_day) for item in created_rows]
-    completed_rows = conn.execute(
-        _COMMITMENT_SELECT
-        + "WHERE c.completed_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
-        (visit_id, bdm_code),
-    ).fetchall()
-    completed = [_commitment_item(item, business_day) for item in completed_rows]
 
-    outcome = row["workflow_outcome"]
-    outcome_label = wc.OUTCOME_LABELS.get(outcome, outcome or "Visit outcome")
-    order_interest = row["order_interest"]
-    collection_discussion = row["collection_discussion"]
+def _visit_evidence(row: sqlite3.Row) -> list[c.EvidenceSignal]:
+    _, outcome_label = _visit_outcome_label(row)
     qr_source = row["qr_source"] if "qr_source" in row.keys() else None
 
     evidence: list[c.EvidenceSignal] = []
@@ -2791,11 +2803,54 @@ def _workflow_visit_response(
         )
     )
 
-    saved_message = (
-        f"Already saved as {row['visit_ref']}; returned the existing visit without creating a duplicate."
-        if idempotent_replay
-        else f"Visit {row['visit_ref']} saved in the persistent demo database."
-    )
+    return evidence
+
+
+def _workflow_visit_response(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    visit_id: int,
+    business_day: date,
+    *,
+    idempotent_replay: bool,
+    detail_view: bool = False,
+) -> c.WorkflowVisitResponse:
+    row = conn.execute(
+        "SELECT av.*, o.name AS outlet_name, o.town AS outlet_town, "
+        "o.owner_name AS outlet_owner, o.outlet_type AS outlet_type "
+        "FROM app_visits av JOIN outlets o ON o.outlet_code = av.outlet_code "
+        "WHERE av.id = ? AND av.bdm_code = ?",
+        (visit_id, bdm_code),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Visit not found for this demo BDM.")
+
+    created_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.source_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
+        (visit_id, bdm_code),
+    ).fetchall()
+    created = [_commitment_item(item, business_day) for item in created_rows]
+    completed_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.completed_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
+        (visit_id, bdm_code),
+    ).fetchall()
+    completed = [_commitment_item(item, business_day) for item in completed_rows]
+
+    outcome, outcome_label = _visit_outcome_label(row)
+    order_interest = row["order_interest"]
+    collection_discussion = row["collection_discussion"]
+    evidence = _visit_evidence(row)
+
+    if detail_view:
+        saved_message = f"Visit {row['visit_ref']} recorded in the persistent demo database (structured demo visit)."
+    elif idempotent_replay:
+        saved_message = (
+            f"Already saved as {row['visit_ref']}; returned the existing visit without creating a duplicate."
+        )
+    else:
+        saved_message = f"Visit {row['visit_ref']} saved in the persistent demo database."
     summary = c.WorkflowVisitSummary(
         visit_id=row["id"],
         visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
@@ -2838,6 +2893,26 @@ def _workflow_visit_response(
         completed_follow_ups=completed,
         idempotent_replay=idempotent_replay,
         message=saved_message,
+    )
+
+
+def get_visit_detail(
+    conn: sqlite3.Connection, bdm_code: str, visit_id: int
+) -> c.WorkflowVisitResponse:
+    require_bdm(conn, bdm_code)
+    row = conn.execute(
+        "SELECT id FROM app_visits WHERE id = ? AND bdm_code = ?",
+        (visit_id, bdm_code),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Visit not found for this demo BDM.")
+    return _workflow_visit_response(
+        conn,
+        bdm_code,
+        visit_id,
+        business_date(conn),
+        idempotent_replay=False,
+        detail_view=True,
     )
 
 
@@ -3218,12 +3293,55 @@ def get_bootstrap(conn: sqlite3.Connection) -> c.BootstrapResponse:
     )
 
 
-def get_manager_summary(conn: sqlite3.Connection) -> c.ManagerSummaryResponse:
+def get_manager_summary(
+    conn: sqlite3.Connection,
+    bdm_code: Optional[str] = None,
+    territory: Optional[str] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+) -> c.ManagerSummaryResponse:
     business_day = business_date(conn)
     _, latest_month = reporting_months(conn)
     data_quality = get_data_quality(conn)
+    bdm_rows = list_bdms(conn)
+
+    bdm_filter = bdm_code.strip() if bdm_code and bdm_code.strip() else None
+    if bdm_filter is not None:
+        matched_code = next(
+            (row["bdm_code"] for row in bdm_rows if row["bdm_code"] == bdm_filter),
+            None,
+        )
+        if matched_code is None:
+            raise DomainValidationError(f"Unknown BDM code filter: {bdm_filter}")
+        bdm_filter = matched_code
+
+    available_territories = sorted(
+        {row["territory"] for row in bdm_rows if row["territory"]},
+        key=str.casefold,
+    )
+    territory_filter = territory.strip() if territory and territory.strip() else None
+    if territory_filter is not None:
+        matched_territory = next(
+            (
+                value
+                for value in available_territories
+                if value.casefold() == territory_filter.casefold()
+            ),
+            None,
+        )
+        if matched_territory is None:
+            raise DomainValidationError(
+                "Unknown territory filter: "
+                f"{territory_filter}. Available territories: "
+                + (", ".join(available_territories) or "none")
+            )
+        territory_filter = matched_territory
+
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise DomainValidationError("date_from must be on or before date_to.")
+
     territories: list[c.TerritoryManagerRow] = []
-    for bdm in list_bdms(conn):
+    for bdm in bdm_rows:
         code = bdm["bdm_code"]
         territories.append(
             c.TerritoryManagerRow(
@@ -3261,6 +3379,249 @@ def get_manager_summary(conn: sqlite3.Connection) -> c.ManagerSummaryResponse:
                 ),
             )
         )
+
+    # ---- Filtered structured visits (new demo app records only) ----
+    visit_where = ["1 = 1"]
+    visit_params: list[Any] = []
+    if bdm_filter is not None:
+        visit_where.append("av.bdm_code = ?")
+        visit_params.append(bdm_filter)
+    if territory_filter is not None:
+        visit_where.append("b.territory = ?")
+        visit_params.append(territory_filter)
+    if date_from is not None:
+        visit_where.append("av.visit_date >= ?")
+        visit_params.append(date_from.isoformat())
+    if date_to is not None:
+        visit_where.append("av.visit_date <= ?")
+        visit_params.append(date_to.isoformat())
+    visit_where_sql = " AND ".join(visit_where)
+
+    structured_total = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM app_visits av "
+            "JOIN bdms b ON b.bdm_code = av.bdm_code WHERE " + visit_where_sql,
+            visit_params,
+        ).fetchone()[0]
+    )
+
+    count_rows = conn.execute(
+        "SELECT COALESCE(NULLIF(av.workflow_outcome, ''), 'legacy_no_workflow_outcome') AS outcome, "
+        "COUNT(*) AS count FROM app_visits av "
+        "JOIN bdms b ON b.bdm_code = av.bdm_code WHERE "
+        + visit_where_sql
+        + " GROUP BY COALESCE(NULLIF(av.workflow_outcome, ''), 'legacy_no_workflow_outcome')",
+        visit_params,
+    ).fetchall()
+    outcome_counts = {row["outcome"]: int(row["count"]) for row in count_rows}
+
+    def _share(count: int) -> Optional[float]:
+        if structured_total == 0:
+            return None
+        return round((count / structured_total) * 100.0, 1)
+
+    outcome_summary: list[c.ManagerOutcomeCount] = []
+    for outcome_config in wc.WORKFLOW_OUTCOMES:
+        value = outcome_config["value"]
+        count = outcome_counts.pop(value, 0)
+        outcome_summary.append(
+            c.ManagerOutcomeCount(
+                outcome=value,
+                label=outcome_config["label"],
+                count=count,
+                share_pct=_share(count),
+            )
+        )
+    legacy_count = outcome_counts.pop("legacy_no_workflow_outcome", 0)
+    if legacy_count:
+        outcome_summary.append(
+            c.ManagerOutcomeCount(
+                outcome="legacy_no_workflow_outcome",
+                label="Earlier demo visit form (no workflow outcome recorded)",
+                count=legacy_count,
+                share_pct=_share(legacy_count),
+            )
+        )
+    for unknown_outcome, count in outcome_counts.items():
+        outcome_summary.append(
+            c.ManagerOutcomeCount(
+                outcome=unknown_outcome,
+                label=unknown_outcome,
+                count=count,
+                share_pct=_share(count),
+            )
+        )
+
+    visit_limit = 200
+    visit_rows = conn.execute(
+        "SELECT av.*, o.name AS outlet_name, o.town AS outlet_town, "
+        "o.owner_name AS outlet_owner, o.outlet_type AS outlet_type, "
+        "b.name AS bdm_name, b.territory AS bdm_territory "
+        "FROM app_visits av "
+        "JOIN outlets o ON o.outlet_code = av.outlet_code "
+        "JOIN bdms b ON b.bdm_code = av.bdm_code "
+        "WHERE "
+        + visit_where_sql
+        + " ORDER BY av.visit_date DESC, av.id DESC LIMIT ?",
+        visit_params + [visit_limit],
+    ).fetchall()
+
+    visit_ids = [int(row["id"]) for row in visit_rows]
+    followups_by_visit: dict[int, list[c.CommitmentItem]] = defaultdict(list)
+    if visit_ids:
+        placeholders = ",".join("?" for _ in visit_ids)
+        followup_rows = conn.execute(
+            _COMMITMENT_SELECT
+            + f"WHERE c.source_visit_id IN ({placeholders}) ORDER BY c.id ASC",
+            visit_ids,
+        ).fetchall()
+        for followup_row in followup_rows:
+            source_id = followup_row["source_visit_id"]
+            if source_id is not None:
+                followups_by_visit[int(source_id)].append(
+                    _commitment_item(followup_row, business_day)
+                )
+
+    structured_visits: list[c.ManagerVisitItem] = []
+    for row in visit_rows:
+        outcome, outcome_label = _visit_outcome_label(row)
+        order_interest = row["order_interest"]
+        collection_discussion = row["collection_discussion"]
+        structured_visits.append(
+            c.ManagerVisitItem(
+                visit_id=int(row["id"]),
+                visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
+                visit_date=row["visit_date"],
+                created_at=row["created_at"],
+                bdm_code=row["bdm_code"],
+                bdm_name=row["bdm_name"],
+                territory=row["bdm_territory"],
+                outlet_code=row["outlet_code"],
+                outlet_name=row["outlet_name"] or "",
+                outlet_display_name=_display_name(row["outlet_name"] or "", row["outlet_code"]),
+                town=row["outlet_town"],
+                outcome=outcome,
+                outcome_label=outcome_label,
+                outcome_note=row["outcome_note"] or "",
+                blocker=row["blocker"],
+                order_interest_label=(
+                    wc.ORDER_INTEREST_LABELS.get(order_interest) if order_interest else None
+                ),
+                collection_discussion_label=(
+                    wc.COLLECTION_DISCUSSION_LABELS.get(collection_discussion)
+                    if collection_discussion
+                    else None
+                ),
+                collection_note=row["collection_note"],
+                agreed_action=row["agreed_action"],
+                responsible_person=row["responsible_person"],
+                follow_up_date=row["follow_up_date"],
+                evidence=_visit_evidence(row),
+                follow_ups=followups_by_visit.get(int(row["id"]), []),
+            )
+        )
+
+    # ---- Imported historical visits in the same scope (kept separate) ----
+    hist_where = ["1 = 1"]
+    hist_params: list[Any] = []
+    if bdm_filter is not None:
+        hist_where.append("hv.bdm_code = ?")
+        hist_params.append(bdm_filter)
+    if territory_filter is not None:
+        hist_where.append("b.territory = ?")
+        hist_params.append(territory_filter)
+    if date_from is not None:
+        hist_where.append("hv.visit_date >= ?")
+        hist_params.append(date_from.isoformat())
+    if date_to is not None:
+        hist_where.append("hv.visit_date <= ?")
+        hist_params.append(date_to.isoformat())
+    historical_in_scope = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM historical_visits hv "
+            "JOIN bdms b ON b.bdm_code = hv.bdm_code WHERE " + " AND ".join(hist_where),
+            hist_params,
+        ).fetchone()[0]
+    )
+
+    # ---- Open / overdue commitments in filter (due date range) ----
+    commit_where = ["c.status = 'open'"]
+    commit_params: list[Any] = []
+    if bdm_filter is not None:
+        commit_where.append("c.bdm_code = ?")
+        commit_params.append(bdm_filter)
+    if territory_filter is not None:
+        commit_where.append("b.territory = ?")
+        commit_params.append(territory_filter)
+    if date_from is not None:
+        commit_where.append("c.due_date >= ?")
+        commit_params.append(date_from.isoformat())
+    if date_to is not None:
+        commit_where.append("c.due_date <= ?")
+        commit_params.append(date_to.isoformat())
+    commit_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE "
+        + " AND ".join(commit_where)
+        + " ORDER BY c.due_date ASC, c.id ASC",
+        commit_params,
+    ).fetchall()
+    all_open_commitments = [_commitment_item(row, business_day) for row in commit_rows]
+    overdue_commitments = [
+        item for item in all_open_commitments if item.due_state == "overdue"
+    ]
+
+    open_counts_by_outlet: dict[str, int] = defaultdict(int)
+    attention_acc: dict[str, dict[str, Any]] = {}
+    for item in all_open_commitments:
+        open_counts_by_outlet[item.outlet_code] += 1
+        if item.due_state not in ("overdue", "due_today"):
+            continue
+        acc = attention_acc.setdefault(
+            item.outlet_code,
+            {
+                "first": item,
+                "overdue": 0,
+                "due_today": 0,
+                "due_dates": [],
+            },
+        )
+        if item.due_state == "overdue":
+            acc["overdue"] += 1
+        else:
+            acc["due_today"] += 1
+        acc["due_dates"].append(item.due_date)
+
+    outlets_needing_attention: list[c.ManagerAttentionOutlet] = []
+    for outlet_code, acc in attention_acc.items():
+        first = acc["first"]
+        town_row = conn.execute(
+            "SELECT town FROM outlets WHERE outlet_code = ?", (outlet_code,)
+        ).fetchone()
+        outlets_needing_attention.append(
+            c.ManagerAttentionOutlet(
+                outlet_code=outlet_code,
+                outlet_name=first.outlet_name,
+                outlet_display_name=first.outlet_display_name,
+                town=town_row["town"] if town_row is not None else None,
+                bdm_code=first.bdm_code,
+                bdm_name=first.bdm_name or first.bdm_code,
+                territory=first.territory,
+                open_commitments=open_counts_by_outlet[outlet_code],
+                overdue_commitments=int(acc["overdue"]),
+                due_today_commitments=int(acc["due_today"]),
+                earliest_due_date=min(acc["due_dates"]),
+            )
+        )
+    outlets_needing_attention.sort(
+        key=lambda item: (
+            -item.overdue_commitments,
+            -item.due_today_commitments,
+            item.earliest_due_date,
+            item.outlet_code,
+        )
+    )
+
     return c.ManagerSummaryResponse(
         business_date=business_day.isoformat(),
         latest_reporting_month=latest_month,
@@ -3271,4 +3632,36 @@ def get_manager_summary(conn: sqlite3.Connection) -> c.ManagerSummaryResponse:
         ),
         territories=territories,
         data_quality=data_quality,
+        applied_filters=c.ManagerAppliedFilters(
+            bdm_code=bdm_filter,
+            territory=territory_filter,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+        ),
+        available_territories=available_territories,
+        filter_note=(
+            "Date range applies to the structured visit date for visits and imported historical "
+            "records, and to the due date for commitments. Default (no date filter) shows all dates."
+        ),
+        structured_visit_note=(
+            "Structured visits are records entered through the guided workflow in this demo app. "
+            "They are self-reported demo records and are not verified attendance; 'visit recorded' "
+            "does not mean 'visit verified'. Imported historical visits are counted separately and "
+            "never mixed into these structured visit totals."
+        ),
+        attention_definition=(
+            "Outlets needing attention: outlets with at least one open follow-up commitment due on "
+            "or before the demo business date (overdue or due today) in the selected BDM, territory "
+            "and date filters. Outlet open-commitment counts include all filtered open commitments "
+            "for that outlet."
+        ),
+        structured_visits_recorded=structured_total,
+        structured_visits_returned=len(structured_visits),
+        structured_visits_truncated=structured_total > len(structured_visits),
+        structured_visits_by_outcome=outcome_summary,
+        structured_visits=structured_visits,
+        historical_visits_imported_in_scope=historical_in_scope,
+        open_commitments=all_open_commitments,
+        overdue_commitments=overdue_commitments,
+        outlets_needing_attention=outlets_needing_attention,
     )

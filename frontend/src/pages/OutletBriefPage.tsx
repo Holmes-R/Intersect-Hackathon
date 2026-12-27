@@ -780,6 +780,11 @@ export function OutletBriefPage({
                   Saved in the persistent database {formatTimestamp(visit.created_at)} (system clock; the visit date
                   itself is the demo business date).
                 </p>
+                <div className="button-row">
+                  <Link to={`/visits/${visit.id}`} className="btn btn-secondary btn-small">
+                    Open visit details
+                  </Link>
+                </div>
               </article>
             ))}
           </div>

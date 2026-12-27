@@ -1,11 +1,61 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import type { BdmSummary, BootstrapResponse, ManagerSummaryResponse } from "../types";
-import { formatCount, formatMonth, formatShortDate } from "../utils";
-import { ErrorBlock, InlineNotice, LoadingBlock, Pill, SectionHeading } from "../components/States";
+import type {
+  BdmSummary,
+  BootstrapResponse,
+  CommitmentItem,
+  ManagerFilters,
+  ManagerSummaryResponse,
+} from "../types";
+import {
+  dueStateLabel,
+  formatCount,
+  formatMonth,
+  formatShortDate,
+  formatTimestamp,
+} from "../utils";
+import {
+  EmptyState,
+  ErrorBlock,
+  InlineNotice,
+  LoadingBlock,
+  Pill,
+  SectionHeading,
+} from "../components/States";
 import { ShieldIcon } from "../components/Icons";
+import { VisitEvidenceList } from "../components/VisitEvidenceList";
 
-type ManagerTab = "territories" | "quality";
+type ManagerTab = "activity" | "territories" | "quality";
+
+function outcomeTone(outcome: string | null): "good" | "warn" | "bad" | "neutral" | "info" {
+  switch (outcome) {
+    case "conversation_completed":
+      return "good";
+    case "shop_closed":
+      return "warn";
+    case "owner_unavailable":
+      return "info";
+    case "visit_not_completed":
+      return "bad";
+    default:
+      return "neutral";
+  }
+}
+
+function dueTone(item: CommitmentItem): "bad" | "warn" | "info" | "good" | "neutral" {
+  switch (item.due_state) {
+    case "overdue":
+      return "bad";
+    case "due_today":
+      return "warn";
+    case "upcoming":
+      return "info";
+    case "completed":
+      return "good";
+    default:
+      return "neutral";
+  }
+}
 
 export function ManagerPage({
   bootstrap,
@@ -20,9 +70,14 @@ export function ManagerPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [tab, setTab] = useState<ManagerTab>("territories");
+  const [tab, setTab] = useState<ManagerTab>("activity");
   const [showAllDuplicates, setShowAllDuplicates] = useState(false);
   const [showIssueLog, setShowIssueLog] = useState(false);
+
+  const [draftFilters, setDraftFilters] = useState<ManagerFilters>({});
+  const [appliedFilters, setAppliedFilters] = useState<ManagerFilters>({});
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const [expandedVisitId, setExpandedVisitId] = useState<number | null>(null);
 
   const reload = useCallback(() => {
     setReloadKey((key) => key + 1);
@@ -34,7 +89,7 @@ export function ManagerPage({
     setLoading(true);
     setError(null);
     api
-      .managerSummary(controller.signal)
+      .managerSummary(appliedFilters, controller.signal)
       .then((response) => {
         setData(response);
         setLoading(false);
@@ -45,7 +100,60 @@ export function ManagerPage({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey]);
+  }, [
+    reloadKey,
+    appliedFilters.bdm_code,
+    appliedFilters.territory,
+    appliedFilters.date_from,
+    appliedFilters.date_to,
+  ]);
+
+  const territoryOptions = useMemo(() => {
+    if (data?.available_territories?.length) return data.available_territories;
+    return Array.from(
+      new Set(
+        bootstrap.bdms
+          .map((bdm) => bdm.territory)
+          .filter((value): value is string => Boolean(value)),
+      ),
+    ).sort((a, b) => a.localeCompare(b));
+  }, [data, bootstrap.bdms]);
+
+  function applyFilters(event: React.FormEvent) {
+    event.preventDefault();
+    if (
+      draftFilters.date_from &&
+      draftFilters.date_to &&
+      draftFilters.date_from > draftFilters.date_to
+    ) {
+      setFilterError("Start date must be on or before end date.");
+      return;
+    }
+    setFilterError(null);
+    const cleaned: ManagerFilters = {};
+    if (draftFilters.bdm_code) cleaned.bdm_code = draftFilters.bdm_code;
+    if (draftFilters.territory) cleaned.territory = draftFilters.territory;
+    if (draftFilters.date_from) cleaned.date_from = draftFilters.date_from;
+    if (draftFilters.date_to) cleaned.date_to = draftFilters.date_to;
+    setAppliedFilters(cleaned);
+    setExpandedVisitId(null);
+    setReloadKey((key) => key + 1);
+  }
+
+  function clearFilters() {
+    setDraftFilters({});
+    setAppliedFilters({});
+    setFilterError(null);
+    setExpandedVisitId(null);
+    setReloadKey((key) => key + 1);
+  }
+
+  const hasAppliedFilters = Boolean(
+    appliedFilters.bdm_code ||
+      appliedFilters.territory ||
+      appliedFilters.date_from ||
+      appliedFilters.date_to,
+  );
 
   return (
     <div className="page page-manager">
@@ -56,10 +164,10 @@ export function ManagerPage({
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
-        <h1>Territories & data quality</h1>
+        <h1>Field follow-up & data quality</h1>
         <p>
-          Read-only overview of all {bootstrap.counts.bdms} territories, imported data coverage and flagged data
-          issues. This screen is not scoped to one BDM; it is a demo-only shared view.
+          Read-only overview across all {bootstrap.counts.bdms} territories. This shared demo screen is
+          not scoped to one BDM and has no production access control.
         </p>
         <div className="stat-strip">
           <div>
@@ -76,7 +184,7 @@ export function ManagerPage({
           </div>
           <div>
             <span className="stat-value">{formatCount(bootstrap.counts.app_visits)}</span>
-            <span className="stat-label">demo visits recorded</span>
+            <span className="stat-label">structured demo visits recorded</span>
           </div>
         </div>
       </section>
@@ -91,7 +199,16 @@ export function ManagerPage({
           : "No BDM is currently selected for the BDM views."}
       </InlineNotice>
 
-      <div className="segmented" role="tablist" aria-label="Manager sections">
+      <div className="segmented segmented-scroll" role="tablist" aria-label="Manager sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "activity"}
+          className={tab === "activity" ? "segment segment-active" : "segment"}
+          onClick={() => setTab("activity")}
+        >
+          Field activity
+        </button>
         <button
           type="button"
           role="tab"
@@ -112,8 +229,143 @@ export function ManagerPage({
         </button>
       </div>
 
+      {tab === "activity" && (
+        <form className="controls-card manager-filters" onSubmit={applyFilters} aria-label="Filter field activity">
+          <div className="manager-filter-grid">
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-bdm-filter">
+                BDM
+              </label>
+              <select
+                id="manager-bdm-filter"
+                className="input"
+                value={draftFilters.bdm_code ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    bdm_code: event.target.value || undefined,
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All BDMs</option>
+                {bootstrap.bdms.map((bdm) => (
+                  <option key={bdm.bdm_code} value={bdm.bdm_code}>
+                    {bdm.name} ({bdm.bdm_code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-territory-filter">
+                Territory
+              </label>
+              <select
+                id="manager-territory-filter"
+                className="input"
+                value={draftFilters.territory ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    territory: event.target.value || undefined,
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All territories</option>
+                {territoryOptions.map((territory) => (
+                  <option key={territory} value={territory}>
+                    {territory}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-date-from">
+                From date
+              </label>
+              <input
+                id="manager-date-from"
+                className="input"
+                type="date"
+                value={draftFilters.date_from ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    date_from: event.target.value || undefined,
+                  }))
+                }
+                disabled={loading}
+              />
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-date-to">
+                To date
+              </label>
+              <input
+                id="manager-date-to"
+                className="input"
+                type="date"
+                value={draftFilters.date_to ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    date_to: event.target.value || undefined,
+                  }))
+                }
+                disabled={loading}
+              />
+            </div>
+          </div>
+          <p className="muted small">
+            Date range applies to structured and imported visit dates, and to follow-up due dates.
+            Leave blank for all dates.
+          </p>
+          {filterError && (
+            <p className="form-error" role="alert">
+              {filterError}
+            </p>
+          )}
+          <div className="button-row">
+            <button type="submit" className="btn btn-primary btn-small" disabled={loading}>
+              {loading ? "Applying…" : "Apply filters"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={clearFilters}
+              disabled={loading && !hasAppliedFilters}
+            >
+              Clear filters
+            </button>
+            {hasAppliedFilters && (
+              <span className="muted small filter-active-note">
+                Filters active:{" "}
+                {[
+                  appliedFilters.bdm_code,
+                  appliedFilters.territory,
+                  appliedFilters.date_from ? `from ${formatShortDate(appliedFilters.date_from)}` : null,
+                  appliedFilters.date_to ? `to ${formatShortDate(appliedFilters.date_to)}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
+        </form>
+      )}
+
       {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
       {!error && loading && !data && <LoadingBlock label="Loading manager summary…" />}
+
+      {!error && data && tab === "activity" && (
+        <FieldActivityPanel
+          data={data}
+          loading={loading}
+          expandedVisitId={expandedVisitId}
+          setExpandedVisitId={setExpandedVisitId}
+        />
+      )}
 
       {!error && data && tab === "territories" && (
         <>
@@ -136,7 +388,7 @@ export function ManagerPage({
                     Imported visits
                   </th>
                   <th scope="col" className="num">
-                    Demo visits
+                    Structured visits recorded
                   </th>
                   <th scope="col" className="num">
                     Open follow-ups
@@ -195,8 +447,9 @@ export function ManagerPage({
               verification.
             </p>
             <p>
-              Demo app visits are new entries created in this application and stored separately in the persistent
-              database. Re-importing the unchanged dataset never deletes them.
+              Structured demo visits are new entries created through the guided workflow in this application and
+              stored separately in the persistent database. They are also self-reported and not verified
+              attendance. Re-importing the unchanged dataset never deletes them.
             </p>
           </div>
         </>
@@ -212,6 +465,386 @@ export function ManagerPage({
         />
       )}
     </div>
+  );
+}
+
+function FieldActivityPanel({
+  data,
+  loading,
+  expandedVisitId,
+  setExpandedVisitId,
+}: {
+  data: ManagerSummaryResponse;
+  loading: boolean;
+  expandedVisitId: number | null;
+  setExpandedVisitId: (id: number | null) => void;
+}) {
+  return (
+    <div aria-busy={loading}>
+      {loading && (
+        <p className="muted small" role="status">
+          Updating filtered view…
+        </p>
+      )}
+
+      <div className="manager-stat-grid" aria-label="Filtered field activity summary">
+        <div className="stat-tile">
+          <span className="stat-tile-label">Structured visits recorded</span>
+          <strong>{formatCount(data.structured_visits_recorded)}</strong>
+          <span className="muted small">
+            Guided-workflow records in filter. Self-reported; visit recorded ≠ visit verified.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Imported historical visits (self-reported)</span>
+          <strong>{formatCount(data.historical_visits_imported_in_scope)}</strong>
+          <span className="muted small">
+            Imported log entries in filter. Not verified attendance; counted separately and never
+            added to the structured total.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Open commitments</span>
+          <strong>{formatCount(data.open_commitments.length)}</strong>
+          <span className="muted small">
+            Open follow-ups with due date in filter; includes overdue commitments.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Overdue commitments</span>
+          <strong>{formatCount(data.overdue_commitments.length)}</strong>
+          <span className="muted small">
+            Subset of open commitments due before {formatShortDate(data.business_date)}.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Outlets needing attention</span>
+          <strong>{formatCount(data.outlets_needing_attention.length)}</strong>
+          <span className="muted small">
+            Outlets with an open commitment overdue or due today in this filter.
+          </span>
+        </div>
+      </div>
+
+      <div className="explain-card">
+        <p>
+          <strong>Structured visits.</strong> {data.structured_visit_note}
+        </p>
+        <p>
+          <strong>Filter date rule.</strong> {data.filter_note}
+        </p>
+        <p>
+          <strong>Outlets needing attention.</strong> {data.attention_definition}
+        </p>
+      </div>
+
+      <SectionHeading title="Newly recorded visits by outcome" />
+      <div className="card">
+        <p className="muted small card-intro">
+          Share denominator: {formatCount(data.structured_visits_recorded)} structured visits
+          recorded in the selected filters.
+          {data.structured_visits_recorded === 0
+            ? " No structured visits are recorded in this filter, so shares are not defined."
+            : " Shares are rounded to one decimal place and may not total exactly 100%."}
+        </p>
+        <ul className="outcome-list">
+          {data.structured_visits_by_outcome.map((item) => (
+            <li key={item.outcome} className="outcome-row">
+              <div className="outcome-label">
+                <span>{item.label}</span>
+                <span className="muted small">outcome of structured visit recorded</span>
+              </div>
+              <div className="outcome-values">
+                <strong>{formatCount(item.count)}</strong>
+                <span className="muted small">
+                  {item.share_pct === null ? "—" : `${item.share_pct.toFixed(1)}%`}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <SectionHeading
+        title="Structured visits recorded"
+        count={data.structured_visits_recorded}
+      />
+      <p className="muted small section-intro">
+        New records saved through the guided workflow. Imported historical visits are not listed
+        here and are counted separately above. Select a visit to see what was agreed and its
+        evidence signals.
+      </p>
+      {data.structured_visits.length === 0 ? (
+        <EmptyState title="No structured visits recorded in these filters">
+          Adjust the BDM, territory or date filters, or record a visit through an outlet brief.
+        </EmptyState>
+      ) : (
+        <>
+          {data.structured_visits_truncated && (
+            <InlineNotice tone="info">
+              Showing the {data.structured_visits_returned} most recent of{" "}
+              {formatCount(data.structured_visits_recorded)} structured visits in this filter.
+            </InlineNotice>
+          )}
+          <div className="card-list">
+            {data.structured_visits.map((visit) => {
+              const expanded = expandedVisitId === visit.visit_id;
+              return (
+                <article className="card manager-visit-card" key={visit.visit_id}>
+                  <div className="followup-head">
+                    <div>
+                      <span className="mono small muted">
+                        {visit.visit_ref} · {formatShortDate(visit.visit_date)}
+                      </span>
+                      <h3>{visit.outlet_display_name}</h3>
+                    </div>
+                    <Pill tone={outcomeTone(visit.outcome)}>{visit.outcome_label}</Pill>
+                  </div>
+                  <p className="followup-meta">
+                    <span className="mono muted">{visit.outlet_code}</span>
+                    {visit.town ? ` · ${visit.town}` : ""}
+                  </p>
+                  <p className="muted small">
+                    {visit.bdm_name} ({visit.bdm_code}) · {visit.territory ?? "Unmatched territory"}
+                  </p>
+                  {visit.agreed_action && (
+                    <p className="small">
+                      <strong>Agreed action:</strong> {visit.agreed_action}
+                      {visit.responsible_person ? ` · ${visit.responsible_person}` : ""}
+                    </p>
+                  )}
+                  <div className="button-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      aria-expanded={expanded}
+                      aria-controls={`manager-visit-detail-${visit.visit_id}`}
+                      onClick={() =>
+                        setExpandedVisitId(expanded ? null : visit.visit_id)
+                      }
+                    >
+                      {expanded ? "Hide visit details" : "View visit details"}
+                    </button>
+                  </div>
+                  {expanded && (
+                    <div
+                      className="manager-visit-detail"
+                      id={`manager-visit-detail-${visit.visit_id}`}
+                    >
+                      <p className="muted small">
+                        {visit.source_label}. Saved {formatTimestamp(visit.created_at)} (system
+                        clock).
+                      </p>
+                      <dl className="workflow-summary-grid">
+                        <div>
+                          <dt>Outcome</dt>
+                          <dd>{visit.outcome_label}</dd>
+                        </div>
+                        <div>
+                          <dt>Blocker</dt>
+                          <dd>{visit.blocker ?? <span className="muted">Not recorded</span>}</dd>
+                        </div>
+                        <div>
+                          <dt>Order interest (not a fulfilled order)</dt>
+                          <dd>
+                            {visit.order_interest_label ?? (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Collection discussion (not verified payment)</dt>
+                          <dd>
+                            {visit.collection_discussion_label ?? (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </dd>
+                        </div>
+                        {visit.collection_note && (
+                          <div className="workflow-summary-wide">
+                            <dt>Collection discussion note</dt>
+                            <dd>{visit.collection_note}</dd>
+                          </div>
+                        )}
+                        <div className="workflow-summary-wide">
+                          <dt>Agreed action</dt>
+                          <dd>
+                            {visit.agreed_action ?? (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Responsible person</dt>
+                          <dd>
+                            {visit.responsible_person ?? (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Follow-up date</dt>
+                          <dd>
+                            {visit.follow_up_date ? (
+                              formatShortDate(visit.follow_up_date)
+                            ) : (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </dd>
+                        </div>
+                        {visit.outcome_note && (
+                          <div className="workflow-summary-wide">
+                            <dt>Conversation / visit note</dt>
+                            <dd>{visit.outcome_note}</dd>
+                          </div>
+                        )}
+                      </dl>
+
+                      {visit.follow_ups.length > 0 && (
+                        <>
+                          <h4 className="workflow-subhead">Follow-ups created from this visit</h4>
+                          <ul className="manager-followup-list">
+                            {visit.follow_ups.map((item) => (
+                              <li key={item.id}>
+                                <span className="mono small muted">{item.commitment_ref}</span>{" "}
+                                <strong>{item.description}</strong> · due{" "}
+                                {formatShortDate(item.due_date)}{" "}
+                                <Pill tone={dueTone(item)}>
+                                  {item.status === "done"
+                                    ? "Completed"
+                                    : dueStateLabel(item.due_state, item.days_until_due)}
+                                </Pill>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+
+                      <div className="manager-evidence-block">
+                        <VisitEvidenceList
+                          evidence={visit.evidence}
+                          heading="Evidence signals (listed separately)"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <SectionHeading title="Overdue commitments" count={data.overdue_commitments.length} />
+      <p className="muted small section-intro">
+        Open commitments with a due date before {formatShortDate(data.business_date)} within the
+        selected filters. These are also included in Open commitments below.
+      </p>
+      {data.overdue_commitments.length === 0 ? (
+        <EmptyState title="No overdue commitments in these filters">
+          No open commitment has a due date before the demo business date in this scope.
+        </EmptyState>
+      ) : (
+        <div className="card-list">
+          {data.overdue_commitments.map((item) => (
+            <ManagerCommitmentCard key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+
+      <SectionHeading title="Open commitments" count={data.open_commitments.length} />
+      <p className="muted small section-intro">
+        All open follow-up commitments with a due date in the selected filters, including overdue
+        items. Completed commitments are excluded. Counts describe recorded commitments, not visit
+        verification.
+      </p>
+      {data.open_commitments.length === 0 ? (
+        <EmptyState title="No open commitments in these filters">
+          No open follow-up commitment has a due date in this scope and date range. Record a guided
+          visit with an agreed action and follow-up date to create one.
+        </EmptyState>
+      ) : (
+        <div className="card-list">
+          {data.open_commitments.map((item) => (
+            <ManagerCommitmentCard key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+
+      <SectionHeading
+        title="Outlets needing attention"
+        count={data.outlets_needing_attention.length}
+      />
+      <p className="muted small section-intro">{data.attention_definition}</p>
+      {data.outlets_needing_attention.length === 0 ? (
+        <EmptyState title="No outlets need attention in these filters">
+          No outlet has an open commitment overdue or due today in this scope.
+        </EmptyState>
+      ) : (
+        <div className="card-list">
+          {data.outlets_needing_attention.map((item) => (
+            <article className="card manager-attention-card" key={item.outlet_code}>
+              <div className="followup-head">
+                <div>
+                  <span className="mono small muted">{item.outlet_code}</span>
+                  <h3>{item.outlet_display_name}</h3>
+                </div>
+                <div className="chip-row">
+                  {item.overdue_commitments > 0 && (
+                    <Pill tone="bad">{item.overdue_commitments} overdue</Pill>
+                  )}
+                  {item.due_today_commitments > 0 && (
+                    <Pill tone="warn">{item.due_today_commitments} due today</Pill>
+                  )}
+                </div>
+              </div>
+              <p className="followup-meta">
+                {item.town ? `${item.town} · ` : ""}
+                {item.bdm_name} ({item.bdm_code}) · {item.territory ?? "Unmatched territory"}
+              </p>
+              <p className="muted small">
+                {item.open_commitments} open commitment
+                {item.open_commitments === 1 ? "" : "s"} in filter · Earliest due{" "}
+                {formatShortDate(item.earliest_due_date)}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManagerCommitmentCard({ item }: { item: CommitmentItem }) {
+  return (
+    <article className={`card manager-commitment-card ${item.status === "done" ? "followup-done" : ""}`}>
+      <div className="followup-head">
+        <div>
+          <span className="mono small muted">{item.commitment_ref}</span>
+          <h3>{item.description}</h3>
+        </div>
+        <Pill tone={dueTone(item)}>
+          {item.status === "done"
+            ? "Completed"
+            : dueStateLabel(item.due_state, item.days_until_due)}
+        </Pill>
+      </div>
+      <p className="followup-meta">
+        {item.outlet_display_name} <span className="muted">· {item.outlet_code}</span>
+      </p>
+      <p className="muted small">
+        {item.bdm_name ?? item.bdm_code} ({item.bdm_code}) · {item.territory ?? "Unmatched territory"}
+        {" · "}Due {formatShortDate(item.due_date)}
+        {item.responsible_person ? ` · Responsible: ${item.responsible_person}` : ""}
+        {item.source_visit_ref ? ` · Originating visit ${item.source_visit_ref}` : ""}
+      </p>
+      {item.rescheduled_at && item.previous_due_date && (
+        <p className="followup-reschedule small">
+          Rescheduled from {formatShortDate(item.previous_due_date)}
+          {item.reschedule_reason ? ` — “${item.reschedule_reason}”` : ""}
+        </p>
+      )}
+    </article>
   );
 }
 

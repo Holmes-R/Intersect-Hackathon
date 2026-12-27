@@ -359,7 +359,9 @@ def test_visit_and_follow_up_lifecycle_persists(client: TestClient) -> None:
     other_list = client.get("/api/follow-ups", headers=auth("BDM001")).json()
     assert all(c["outlet_code"] != outlet for c in other_list["open"] + other_list["completed"])
     assert client.patch(
-        f"/api/follow-ups/{first['id']}", json={"action": "complete"}, headers=auth("BDM001")
+        f"/api/follow-ups/{first['id']}",
+        json={"action": "complete", "completion_note": "Other BDM cannot close this"},
+        headers=auth("BDM001"),
     ).status_code == 404
 
     # Follow-ups list sorted by due date; overdue/due-today/upcoming states.
@@ -367,25 +369,46 @@ def test_visit_and_follow_up_lifecycle_persists(client: TestClient) -> None:
     assert [c["id"] for c in follow_ups["open"]] == [second["id"], first["id"]]
     assert follow_ups["open"][0]["due_state"] == "due_today"
 
-    # Reschedule: requires due_date, cannot move into the past.
+    # Reschedule: requires due_date and a reason, and cannot move into the past.
     assert client.patch(
         f"/api/follow-ups/{first['id']}", json={"action": "reschedule"}, headers=auth("BDM008")
     ).status_code == 422
     assert client.patch(
         f"/api/follow-ups/{first['id']}",
-        json={"action": "reschedule", "due_date": "2026-07-01"},
+        json={"action": "reschedule", "due_date": "2026-08-03", "reschedule_reason": "   "},
+        headers=auth("BDM008"),
+    ).status_code == 422
+    assert client.patch(
+        f"/api/follow-ups/{first['id']}",
+        json={
+            "action": "reschedule",
+            "due_date": "2026-07-01",
+            "reschedule_reason": "Owner asked for a later visit",
+        },
         headers=auth("BDM008"),
     ).status_code == 422
     rescheduled = client.patch(
         f"/api/follow-ups/{first['id']}",
-        json={"action": "reschedule", "due_date": "2026-08-03"},
+        json={
+            "action": "reschedule",
+            "due_date": "2026-08-03",
+            "reschedule_reason": "  Owner asked to move the visit to Monday  ",
+        },
         headers=auth("BDM008"),
     )
     assert rescheduled.status_code == 200
-    assert rescheduled.json()["due_date"] == "2026-08-03"
-    assert rescheduled.json()["due_state"] == "upcoming"
+    rescheduled_body = rescheduled.json()
+    assert rescheduled_body["due_date"] == "2026-08-03"
+    assert rescheduled_body["due_state"] == "upcoming"
+    assert rescheduled_body["previous_due_date"] == "2026-08-05"
+    assert rescheduled_body["reschedule_reason"] == "Owner asked to move the visit to Monday"
+    assert rescheduled_body["rescheduled_at"]
+    assert rescheduled_body["source_visit_ref"].startswith("APP-")
 
-    # Completing is idempotent and cannot be rescheduled afterwards.
+    # Completing needs a short outcome; completion is idempotent and cannot be rescheduled afterwards.
+    assert client.patch(
+        f"/api/follow-ups/{first['id']}", json={"action": "complete"}, headers=auth("BDM008")
+    ).status_code == 422
     done = client.patch(
         f"/api/follow-ups/{first['id']}",
         json={"action": "complete", "completion_note": "  Price list shared on WhatsApp  "},
@@ -397,12 +420,19 @@ def test_visit_and_follow_up_lifecycle_persists(client: TestClient) -> None:
     assert done.json()["completion_note"] == "Price list shared on WhatsApp"
     assert done.json()["completed_at"]
     again = client.patch(
-        f"/api/follow-ups/{first['id']}", json={"action": "complete"}, headers=auth("BDM008")
+        f"/api/follow-ups/{first['id']}",
+        json={"action": "complete", "completion_note": "Price list already shared"},
+        headers=auth("BDM008"),
     )
     assert again.status_code == 200
+    assert again.json()["completion_note"] == "Price list shared on WhatsApp"
     assert client.patch(
         f"/api/follow-ups/{first['id']}",
-        json={"action": "reschedule", "due_date": "2026-08-10"},
+        json={
+            "action": "reschedule",
+            "due_date": "2026-08-10",
+            "reschedule_reason": "Try to move a completed follow-up",
+        },
         headers=auth("BDM008"),
     ).status_code == 422
 

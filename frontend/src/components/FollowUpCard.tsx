@@ -34,19 +34,27 @@ export function FollowUpCard({
 }) {
   const [mode, setMode] = useState<Mode>("idle");
   const [note, setNote] = useState("");
-  const [newDate, setNewDate] = useState(item.due_date < businessDate ? businessDate : item.due_date);
+  const [reason, setReason] = useState("");
+  const [newDate, setNewDate] = useState(
+    item.due_date < businessDate ? businessDate : item.due_date,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isOpen = item.status === "open";
 
   async function submitComplete() {
+    const outcome = note.trim();
+    if (!outcome) {
+      setError("Record a short outcome before marking this follow-up complete.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateFollowUp(item.id, {
         action: "complete",
-        completion_note: note.trim() || undefined,
+        completion_note: outcome,
       });
       await onChanged(updated);
       setMode("idle");
@@ -64,7 +72,13 @@ export function FollowUpCard({
       return;
     }
     if (newDate < businessDate) {
-      setError(`New due date cannot be before the demo business date (${formatShortDate(businessDate)}).`);
+      setError(
+        `New due date cannot be before the demo business date (${formatShortDate(businessDate)}).`,
+      );
+      return;
+    }
+    if (!reason.trim()) {
+      setError("Record a short reason for rescheduling this follow-up.");
       return;
     }
     setSaving(true);
@@ -73,9 +87,11 @@ export function FollowUpCard({
       const updated = await api.updateFollowUp(item.id, {
         action: "reschedule",
         due_date: newDate,
+        reschedule_reason: reason.trim(),
       });
       await onChanged(updated);
       setMode("idle");
+      setReason("");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Could not reschedule the follow-up.");
     } finally {
@@ -107,25 +123,51 @@ export function FollowUpCard({
       </p>
       <p className="muted small">
         Due {formatShortDate(item.due_date)}
-        {item.source_visit_ref ? ` · from visit ${item.source_visit_ref}` : ""}
-        {" · "}saved {formatTimestamp(item.created_at)} (system clock)
+        {item.responsible_person ? ` · Responsible: ${item.responsible_person}` : ""}
+        {item.source_visit_ref ? " · Originating visit:" : ""}{" "}
+        {item.source_visit_ref &&
+          (item.source_visit_id ? (
+            <Link to={`/visits/${item.source_visit_id}`} className="text-link">
+              {item.source_visit_ref}
+            </Link>
+          ) : (
+            item.source_visit_ref
+          ))}
+      </p>
+      {item.rescheduled_at && item.previous_due_date && (
+        <p className="followup-reschedule small">
+          Rescheduled from {formatShortDate(item.previous_due_date)}
+          {item.reschedule_reason ? ` — “${item.reschedule_reason}”` : ""} (
+          {formatTimestamp(item.rescheduled_at)}, system clock)
+        </p>
+      )}
+      <p className="muted small">
+        Saved {formatTimestamp(item.created_at)} (system clock)
       </p>
       {item.status === "done" && (
         <p className="small completed-note">
           Completed {formatTimestamp(item.completed_at)} (system clock)
-          {item.completion_note ? ` — ${item.completion_note}` : ""}
+          {item.completion_note ? ` — Outcome: ${item.completion_note}` : ""}
         </p>
       )}
 
       {isOpen && mode === "idle" && (
         <div className="button-row">
-          <button type="button" className="btn btn-primary btn-small" onClick={() => setMode("complete")}>
+          <button
+            type="button"
+            className="btn btn-primary btn-small"
+            onClick={() => {
+              setError(null);
+              setMode("complete");
+            }}
+          >
             Mark complete
           </button>
           <button
             type="button"
             className="btn btn-secondary btn-small"
             onClick={() => {
+              setError(null);
               setNewDate(item.due_date < businessDate ? businessDate : item.due_date);
               setMode("reschedule");
             }}
@@ -144,18 +186,20 @@ export function FollowUpCard({
           }}
         >
           <label className="form-label" htmlFor={`complete-note-${item.id}`}>
-            Completion note <span className="muted">(optional)</span>
+            Completion outcome <span className="required">Required</span>
           </label>
           <input
             id={`complete-note-${item.id}`}
             className="input"
             type="text"
             maxLength={500}
-            placeholder="e.g. Price list shared, owner confirmed"
+            required
+            placeholder="e.g. Price list shared; owner confirmed"
             value={note}
             onChange={(event) => setNote(event.target.value)}
             disabled={saving}
           />
+          <p className="muted small">Stored as the self-reported outcome of this action.</p>
           <div className="button-row">
             <button type="submit" className="btn btn-primary btn-small" disabled={saving}>
               {saving ? "Saving…" : "Confirm complete"}
@@ -181,7 +225,7 @@ export function FollowUpCard({
           }}
         >
           <label className="form-label" htmlFor={`reschedule-date-${item.id}`}>
-            New due date
+            New due date <span className="required">Required</span>
           </label>
           <input
             id={`reschedule-date-${item.id}`}
@@ -193,7 +237,24 @@ export function FollowUpCard({
             disabled={saving}
             required
           />
-          <p className="muted small">Demo business date is {formatShortDate(businessDate)}.</p>
+          <label className="form-label" htmlFor={`reschedule-reason-${item.id}`}>
+            Reason for rescheduling <span className="required">Required</span>
+          </label>
+          <input
+            id={`reschedule-reason-${item.id}`}
+            className="input"
+            type="text"
+            maxLength={500}
+            required
+            placeholder="e.g. Owner asked to move the visit to Monday"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            disabled={saving}
+          />
+          <p className="muted small">
+            Demo business date is {formatShortDate(businessDate)}. The previous due date, reason and
+            timestamp are stored.
+          </p>
           <div className="button-row">
             <button type="submit" className="btn btn-primary btn-small" disabled={saving}>
               {saving ? "Saving…" : "Save new date"}

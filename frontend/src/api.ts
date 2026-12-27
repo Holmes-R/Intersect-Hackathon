@@ -4,6 +4,7 @@ import type {
   DataQualitySummary,
   FollowUpUpdateRequest,
   FollowUpsResponse,
+  ManagerFilters,
   ManagerSummaryResponse,
   MyDayResponse,
   OutletBriefResponse,
@@ -181,11 +182,24 @@ export const api = {
   createWorkflowVisit: (payload: WorkflowVisitCreateRequest) =>
     request<WorkflowVisitResponse>("/visits/workflow", { method: "POST", body: payload }),
 
+  visitDetail: (visitId: number, signal?: AbortSignal) =>
+    request<WorkflowVisitResponse>(`/visits/${visitId}`, { signal }),
+
   updateFollowUp: (commitmentId: number, payload: FollowUpUpdateRequest) =>
     request<CommitmentItem>(`/follow-ups/${commitmentId}`, { method: "PATCH", body: payload }),
 
   dataQuality: (signal?: AbortSignal) => request<DataQualitySummary>("/data-quality", { signal, bdmCode: null }),
 
-  managerSummary: (signal?: AbortSignal) =>
-    request<ManagerSummaryResponse>("/manager/summary", { signal, bdmCode: null }),
+  managerSummary: (filters: ManagerFilters = {}, signal?: AbortSignal) => {
+    const search = new URLSearchParams();
+    if (filters.bdm_code) search.set("bdm_code", filters.bdm_code);
+    if (filters.territory) search.set("territory", filters.territory);
+    if (filters.date_from) search.set("date_from", filters.date_from);
+    if (filters.date_to) search.set("date_to", filters.date_to);
+    const suffix = search.toString() ? `?${search.toString()}` : "";
+    return request<ManagerSummaryResponse>(`/manager/summary${suffix}`, {
+      signal,
+      bdmCode: null,
+    });
+  },
 };

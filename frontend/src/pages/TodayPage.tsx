@@ -30,6 +30,7 @@ import {
 } from "../components/States";
 import { CloseIcon, PlusIcon, SearchIcon } from "../components/Icons";
 import { SuggestionReasonList } from "../components/SuggestionReason";
+import { FollowUpCard } from "../components/FollowUpCard";
 
 type SuggestionFilter = "all" | "reactivation" | RuleCode;
 type RuleDraft = Record<keyof RuleSettings, string>;
@@ -330,6 +331,20 @@ export function TodayPage({
     );
   }
 
+  async function refreshMyDayAfterFollowUp() {
+    setActionError(null);
+    try {
+      const next = await api.myDay();
+      setData(next);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError
+          ? err.detail
+          : "Could not refresh My Day after updating the follow-up.",
+      );
+    }
+  }
+
   return (
     <div className="page page-my-day">
       <section className="hero-card myday-hero" aria-labelledby="myday-title">
@@ -425,6 +440,39 @@ export function TodayPage({
 
       {!error && data && (
         <>
+          <section className="section" aria-labelledby="due-actions-heading">
+            <SectionHeading
+              title="Follow-up actions due"
+              count={data.due_follow_ups.length}
+              action={
+                <Link to="/follow-ups" className="text-link small">
+                  All follow-ups
+                </Link>
+              }
+            />
+            <p id="due-actions-heading" className="muted small section-intro">
+              Open commitments due on or before the demo business date (overdue and due today) for{" "}
+              {bdm.name}. Complete an action with a short outcome or reschedule it with a reason.
+              Upcoming commitments are listed on the Follow-ups page.
+            </p>
+            {data.due_follow_ups.length === 0 ? (
+              <EmptyState title="No follow-up actions due today">
+                No open commitment is overdue or due on {formatShortDate(data.business_date)}.
+              </EmptyState>
+            ) : (
+              <div className="card-list">
+                {data.due_follow_ups.map((item) => (
+                  <FollowUpCard
+                    key={item.id}
+                    item={item}
+                    businessDate={data.business_date}
+                    onChanged={() => refreshMyDayAfterFollowUp()}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
           <section className="section" aria-labelledby="plan-heading">
             <SectionHeading
               title="Today’s plan"

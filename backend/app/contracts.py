@@ -191,6 +191,8 @@ class CommitmentItem(BaseModel):
     outlet_name: str
     outlet_display_name: str
     bdm_code: str
+    bdm_name: Optional[str] = None
+    territory: Optional[str] = None
     description: str
     due_date: str
     status: Literal["open", "done"]
@@ -201,6 +203,9 @@ class CommitmentItem(BaseModel):
     completed_at: Optional[str]
     completion_note: Optional[str]
     responsible_person: Optional[str] = None
+    previous_due_date: Optional[str] = None
+    reschedule_reason: Optional[str] = None
+    rescheduled_at: Optional[str] = None
     source_visit_id: Optional[int]
     source_visit_ref: Optional[str]
 
@@ -369,6 +374,8 @@ class MyDayCounts(BaseModel):
     reactivation_suggestion_count: int
     follow_up_suggestion_count: int
     dismissed_count: int
+    due_follow_up_count: int = 0
+    overdue_follow_up_count: int = 0
 
 
 class MyDayResponse(BaseModel):
@@ -386,6 +393,7 @@ class MyDayResponse(BaseModel):
     suggestions: list[OutletSuggestion]
     dismissed_suggestions: list[OutletSuggestion]
     available_outlets: list[OutletPickerItem]
+    due_follow_ups: list[CommitmentItem] = Field(default_factory=list)
 
 
 class PlanAddRequest(BaseModel):
@@ -486,6 +494,9 @@ class FollowUpsResponse(BaseModel):
     bdm: BdmSummary
     business_date: str
     open: list[CommitmentItem]
+    due_today: list[CommitmentItem] = Field(default_factory=list)
+    overdue: list[CommitmentItem] = Field(default_factory=list)
+    upcoming: list[CommitmentItem] = Field(default_factory=list)
     completed: list[CommitmentItem]
 
 
@@ -534,13 +545,30 @@ class FollowUpUpdateRequest(BaseModel):
     action: Literal["complete", "reschedule"]
     due_date: Optional[date] = None
     completion_note: Optional[str] = Field(default=None, max_length=500)
+    reschedule_reason: Optional[str] = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _validate_action_fields(self) -> "FollowUpUpdateRequest":
-        if self.action == "reschedule" and self.due_date is None:
-            raise ValueError("due_date is required when rescheduling")
         if self.completion_note is not None:
             self.completion_note = " ".join(self.completion_note.split()) or None
+        if self.reschedule_reason is not None:
+            self.reschedule_reason = " ".join(self.reschedule_reason.split()) or None
+        if self.action == "reschedule":
+            if self.due_date is None:
+                raise ValueError("due_date is required when rescheduling")
+            if not self.reschedule_reason:
+                raise ValueError("reschedule_reason is required when rescheduling")
+            if self.completion_note is not None:
+                raise ValueError("completion_note is only used when completing a follow-up")
+        else:
+            if not self.completion_note:
+                raise ValueError(
+                    "completion_note is required when completing a follow-up; record a short outcome"
+                )
+            if self.due_date is not None:
+                raise ValueError("due_date is only used when rescheduling")
+            if self.reschedule_reason is not None:
+                raise ValueError("reschedule_reason is only used when rescheduling")
         return self
 
 
@@ -620,16 +648,6 @@ class TerritoryManagerRow(BaseModel):
     app_visits_recorded: int
     open_follow_ups: int
     overdue_follow_ups: int
-
-
-class ManagerSummaryResponse(BaseModel):
-    business_date: str
-    latest_reporting_month: Optional[str]
-    latest_visit_date: Optional[str]
-    data_as_of: Optional[str]
-    demo_auth_notice: str
-    territories: list[TerritoryManagerRow]
-    data_quality: DataQualitySummary
 
 
 class HealthResponse(BaseModel):
@@ -884,3 +902,89 @@ class WorkflowVisitResponse(BaseModel):
     completed_follow_ups: list[CommitmentItem]
     idempotent_replay: bool
     message: str
+
+# ---------------------------------------------------------------------------
+# Manager field-activity view (read-only, shared demo screen)
+# ---------------------------------------------------------------------------
+
+
+class ManagerAppliedFilters(BaseModel):
+    bdm_code: Optional[str] = None
+    territory: Optional[str] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+
+
+class ManagerOutcomeCount(BaseModel):
+    outcome: str
+    label: str
+    count: int
+    share_pct: Optional[float] = None
+
+
+class ManagerVisitItem(BaseModel):
+    visit_id: int
+    visit_ref: str
+    visit_date: str
+    created_at: str
+    bdm_code: str
+    bdm_name: str
+    territory: Optional[str]
+    outlet_code: str
+    outlet_name: str
+    outlet_display_name: str
+    town: Optional[str]
+    outcome: Optional[WorkflowOutcome] = None
+    outcome_label: str
+    outcome_note: str
+    blocker: Optional[str] = None
+    order_interest_label: Optional[str] = None
+    collection_discussion_label: Optional[str] = None
+    collection_note: Optional[str] = None
+    agreed_action: Optional[str] = None
+    responsible_person: Optional[str] = None
+    follow_up_date: Optional[str] = None
+    evidence: list[EvidenceSignal]
+    follow_ups: list[CommitmentItem] = Field(default_factory=list)
+    source_label: str = (
+        "Structured visit recorded in this demo app; self-reported and not verified attendance"
+    )
+    record_type: Literal["structured_demo_visit"] = "structured_demo_visit"
+
+
+class ManagerAttentionOutlet(BaseModel):
+    outlet_code: str
+    outlet_name: str
+    outlet_display_name: str
+    town: Optional[str]
+    bdm_code: str
+    bdm_name: str
+    territory: Optional[str]
+    open_commitments: int
+    overdue_commitments: int
+    due_today_commitments: int
+    earliest_due_date: str
+
+
+class ManagerSummaryResponse(BaseModel):
+    business_date: str
+    latest_reporting_month: Optional[str]
+    latest_visit_date: Optional[str]
+    data_as_of: Optional[str]
+    demo_auth_notice: str
+    territories: list[TerritoryManagerRow]
+    data_quality: DataQualitySummary
+    applied_filters: ManagerAppliedFilters = Field(default_factory=ManagerAppliedFilters)
+    available_territories: list[str] = Field(default_factory=list)
+    filter_note: str = ""
+    structured_visit_note: str = ""
+    attention_definition: str = ""
+    structured_visits_recorded: int = 0
+    structured_visits_returned: int = 0
+    structured_visits_truncated: bool = False
+    structured_visits_by_outcome: list[ManagerOutcomeCount] = Field(default_factory=list)
+    structured_visits: list[ManagerVisitItem] = Field(default_factory=list)
+    historical_visits_imported_in_scope: int = 0
+    open_commitments: list[CommitmentItem] = Field(default_factory=list)
+    overdue_commitments: list[CommitmentItem] = Field(default_factory=list)
+    outlets_needing_attention: list[ManagerAttentionOutlet] = Field(default_factory=list)

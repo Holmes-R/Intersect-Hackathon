@@ -160,7 +160,10 @@ CREATE TABLE IF NOT EXISTS commitments (
     completed_at TEXT,
     completed_visit_id INTEGER REFERENCES app_visits(id),
     completion_note TEXT,
-    responsible_person TEXT
+    responsible_person TEXT,
+    previous_due_date TEXT,
+    reschedule_reason TEXT,
+    rescheduled_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_commitments_bdm_status
@@ -258,6 +261,9 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     ],
     "commitments": [
         ("responsible_person", "TEXT"),
+        ("previous_due_date", "TEXT"),
+        ("reschedule_reason", "TEXT"),
+        ("rescheduled_at", "TEXT"),
     ],
 }
 
