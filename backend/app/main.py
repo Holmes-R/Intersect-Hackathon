@@ -10,7 +10,7 @@ import sqlite3
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 
 from . import contracts as c
@@ -22,6 +22,7 @@ from .service import (
     ScopeError,
     add_to_plan,
     create_app_visit,
+    create_workflow_visit,
     dismiss_suggestion,
     get_bootstrap,
     get_data_quality,
@@ -29,6 +30,7 @@ from .service import (
     get_my_day,
     get_outlet_brief,
     get_queue,
+    get_workflow_context,
     list_follow_ups,
     remove_from_plan,
     reorder_plan,
@@ -36,6 +38,7 @@ from .service import (
     restore_suggestion,
     update_follow_up,
     update_rule_settings,
+    validate_qr_payload,
 )
 
 logger = logging.getLogger("visit_companion.api")
@@ -248,9 +251,54 @@ def outlet_brief(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.get("/api/outlets/{outlet_code}/workflow", response_model=c.WorkflowContext)
+def outlet_workflow_context(
+    outlet_code: str, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.WorkflowContext:
+    try:
+        return get_workflow_context(conn, bdm_code, outlet_code)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/workflow/validate-qr", response_model=c.QrValidateResponse)
+def validate_outlet_qr(
+    payload: c.QrValidateRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.QrValidateResponse:
+    try:
+        return validate_qr_payload(conn, bdm_code, payload)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/follow-ups", response_model=c.FollowUpsResponse)
 def follow_ups(bdm_code: DemoBdmDep, conn: DbDep) -> c.FollowUpsResponse:
     return list_follow_ups(conn, bdm_code)
+
+
+@app.post("/api/visits/workflow", response_model=c.WorkflowVisitResponse)
+def create_visit_workflow(
+    payload: c.WorkflowVisitCreateRequest,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+    response: Response,
+) -> c.WorkflowVisitResponse:
+    try:
+        result = create_workflow_visit(conn, bdm_code, payload)
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.status_code = 200 if result.idempotent_replay else 201
+    return result
 
 
 @app.post("/api/visits", response_model=c.VisitCreateResponse, status_code=201)

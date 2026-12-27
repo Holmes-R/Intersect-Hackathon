@@ -10,9 +10,14 @@ import type {
   QueueFilter,
   QueueResponse,
   RuleSettings,
+  QrValidateRequest,
+  QrValidateResponse,
   Scope,
   VisitCreateRequest,
   VisitCreateResponse,
+  WorkflowContext,
+  WorkflowVisitCreateRequest,
+  WorkflowVisitResponse,
 } from "./types";
 
 export const SESSION_STORAGE_KEY = "visit-companion.demo-bdm.v1";
@@ -133,6 +138,12 @@ export const api = {
   outletBrief: (outletCode: string, signal?: AbortSignal) =>
     request<OutletBriefResponse>(`/outlets/${encodeURIComponent(outletCode)}`, { signal }),
 
+  outletWorkflow: (outletCode: string, signal?: AbortSignal) =>
+    request<WorkflowContext>(`/outlets/${encodeURIComponent(outletCode)}/workflow`, { signal }),
+
+  validateQr: (payload: QrValidateRequest) =>
+    request<QrValidateResponse>("/workflow/validate-qr", { method: "POST", body: payload }),
+
   myDay: (signal?: AbortSignal) => request<MyDayResponse>("/my-day", { signal }),
 
   updateMyDayRules: (settings: RuleSettings) =>
@@ -166,6 +177,9 @@ export const api = {
 
   createVisit: (payload: VisitCreateRequest) =>
     request<VisitCreateResponse>("/visits", { method: "POST", body: payload }),
+
+  createWorkflowVisit: (payload: WorkflowVisitCreateRequest) =>
+    request<WorkflowVisitResponse>("/visits/workflow", { method: "POST", body: payload }),
 
   updateFollowUp: (commitmentId: number, payload: FollowUpUpdateRequest) =>
     request<CommitmentItem>(`/follow-ups/${commitmentId}`, { method: "PATCH", body: payload }),

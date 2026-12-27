@@ -5,7 +5,7 @@ mirrors them in frontend/src/types.ts.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -15,6 +15,14 @@ Severity = Literal["error", "warning", "info"]
 OutcomeTag = Literal[
     "order_placed", "follow_up_needed", "no_order", "owner_unavailable", "other"
 ]
+WorkflowOutcome = Literal[
+    "conversation_completed",
+    "owner_unavailable",
+    "shop_closed",
+    "visit_not_completed",
+]
+LocationStatus = Literal["captured", "denied", "unavailable", "not_requested"]
+QrSource = Literal["camera_scan", "demo_alternative", "manual_entry"]
 DueState = Literal["overdue", "due_today", "upcoming", "completed"]
 BillingMonthState = Literal["recorded", "explicit_zero", "no_recorded_billing"]
 TerritoryStatus = Literal[
@@ -168,6 +176,12 @@ class AppVisitItem(BaseModel):
     outcome_note: str
     created_at: str
     source: Literal["demo_app"] = "demo_app"
+    workflow_outcome: Optional[WorkflowOutcome] = None
+    workflow_outcome_label: Optional[str] = None
+    blocker: Optional[str] = None
+    agreed_action: Optional[str] = None
+    responsible_person: Optional[str] = None
+    follow_up_date: Optional[str] = None
 
 
 class CommitmentItem(BaseModel):
@@ -186,6 +200,7 @@ class CommitmentItem(BaseModel):
     updated_at: str
     completed_at: Optional[str]
     completion_note: Optional[str]
+    responsible_person: Optional[str] = None
     source_visit_id: Optional[int]
     source_visit_ref: Optional[str]
 
@@ -464,6 +479,7 @@ class OutletBriefResponse(BaseModel):
     latest_recorded_visit: Optional[LatestRecordedVisit] = None
     open_commitments_from_new_visits: list[CommitmentItem] = Field(default_factory=list)
     suggestion_context: Optional[SuggestionContext] = None
+    workflow: Optional["WorkflowContext"] = None
 
 
 class FollowUpsResponse(BaseModel):
@@ -621,3 +637,250 @@ class HealthResponse(BaseModel):
     database: Literal["ready"] = "ready"
     dataset_hash: Optional[str]
     latest_reporting_month: Optional[str]
+
+
+# ---------------------------------------------------------------------------
+# Central field visit workflow: confirmation, conversation, evidence, summary
+# ---------------------------------------------------------------------------
+
+
+class WorkflowPrompt(BaseModel):
+    id: str
+    kind: Literal[
+        "performance", "blocker", "outlet_type_check", "interest_collection", "next_step"
+    ]
+    label: str
+    text: str
+    basis: str
+
+
+class WorkflowOutcomeOption(BaseModel):
+    value: WorkflowOutcome
+    label: str
+    description: str
+    requires_conversation: bool
+
+
+class WorkflowLabeledOption(BaseModel):
+    value: str
+    label: str
+    description: str
+
+
+class WorkflowContext(BaseModel):
+    qr_payload: str
+    qr_payload_format: str
+    qr_label_title: str
+    qr_label_note: str
+    manual_confirmation_note: str
+    conversation_template_id: str
+    conversation_template_name: str
+    conversation_template_notice: str
+    prompts: list[WorkflowPrompt]
+    outcomes: list[WorkflowOutcomeOption]
+    order_interest_options: list[WorkflowLabeledOption]
+    collection_discussion_options: list[WorkflowLabeledOption]
+    evidence_limitations: list[str]
+    suggested_follow_up_date: str
+
+
+class QrValidateRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+    qr_payload: str = Field(min_length=1, max_length=200)
+
+    @field_validator("outlet_code", "qr_payload")
+    @classmethod
+    def _strip_value(cls, value: str) -> str:
+        return value.strip()
+
+
+class QrValidateResponse(BaseModel):
+    valid: Literal[True] = True
+    outlet_code: str
+    qr_payload: str
+    message: str
+    limitation: str
+
+
+class LocationEvidence(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy_m: float = Field(ge=0, le=100000)
+    captured_at: str = Field(min_length=10, max_length=64)
+
+    @field_validator("captured_at")
+    @classmethod
+    def _valid_timestamp(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("captured_at must be an ISO-8601 timestamp") from exc
+        return cleaned
+
+
+class OutletConfirmation(BaseModel):
+    method: Literal["qr", "manual"]
+    qr_payload: Optional[str] = Field(default=None, max_length=200)
+    qr_source: Optional[QrSource] = None
+    manual_reason: Optional[str] = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def _validate_method_fields(self) -> "OutletConfirmation":
+        if self.qr_payload is not None:
+            self.qr_payload = self.qr_payload.strip() or None
+        if self.manual_reason is not None:
+            self.manual_reason = " ".join(self.manual_reason.split()) or None
+        if self.method == "qr":
+            if not self.qr_payload:
+                raise ValueError("qr_payload is required when confirming with a QR label")
+            if self.manual_reason is not None:
+                raise ValueError("manual_reason is only used with manual confirmation")
+        else:
+            if not self.manual_reason:
+                raise ValueError("manual_reason is required when confirming manually")
+            if self.qr_payload is not None:
+                raise ValueError("qr_payload is only used with QR confirmation")
+            if self.qr_source is not None:
+                raise ValueError("qr_source is only used with QR confirmation")
+        return self
+
+
+class WorkflowVisitCreateRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+    client_request_id: str = Field(min_length=8, max_length=100)
+    outcome: WorkflowOutcome
+    confirmation: OutletConfirmation
+    location_status: LocationStatus = "not_requested"
+    location: Optional[LocationEvidence] = None
+    outcome_note: Optional[str] = Field(default=None, max_length=1000)
+    blocker: Optional[str] = Field(default=None, max_length=300)
+    order_interest: Optional[
+        Literal["interested", "needs_follow_up", "not_interested", "not_discussed"]
+    ] = None
+    collection_discussion: Optional[
+        Literal["not_discussed", "discussed_no_commitment", "discussed_follow_up_needed"]
+    ] = None
+    collection_note: Optional[str] = Field(default=None, max_length=500)
+    agreed_action: Optional[str] = Field(default=None, max_length=300)
+    responsible_person: Optional[str] = Field(default=None, max_length=120)
+    follow_up_date: Optional[date] = None
+    completed_commitment_ids: list[int] = Field(default_factory=list, max_length=50)
+
+    @field_validator(
+        "outlet_code", "client_request_id", "outcome_note", "blocker",
+        "collection_note", "agreed_action", "responsible_person",
+    )
+    @classmethod
+    def _clean_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_workflow_fields(self) -> "WorkflowVisitCreateRequest":
+        if self.location_status == "captured":
+            if self.location is None:
+                raise ValueError("location is required when location_status is captured")
+        elif self.location is not None:
+            raise ValueError("location must be omitted unless location_status is captured")
+
+        has_any_follow_up = any(
+            value is not None
+            for value in (self.agreed_action, self.responsible_person, self.follow_up_date)
+        )
+        if has_any_follow_up and not all(
+            value is not None
+            for value in (self.agreed_action, self.responsible_person, self.follow_up_date)
+        ):
+            raise ValueError(
+                "agreed_action, responsible_person and follow_up_date must be provided together"
+            )
+
+        if self.outcome == "conversation_completed":
+            missing: list[str] = []
+            if not self.outcome_note:
+                missing.append("outcome_note")
+            if not self.blocker:
+                missing.append("blocker")
+            if self.order_interest is None:
+                missing.append("order_interest")
+            if self.collection_discussion is None:
+                missing.append("collection_discussion")
+            if self.agreed_action is None:
+                missing.append("agreed_action")
+            if self.responsible_person is None:
+                missing.append("responsible_person")
+            if self.follow_up_date is None:
+                missing.append("follow_up_date")
+            if missing:
+                raise ValueError(
+                    "conversation_completed requires: " + ", ".join(missing)
+                )
+        else:
+            if self.order_interest is not None:
+                raise ValueError(
+                    "order_interest is only recorded when a conversation was completed"
+                )
+            if self.collection_discussion is not None:
+                raise ValueError(
+                    "collection_discussion is only recorded when a conversation was completed"
+                )
+            if self.collection_note is not None:
+                raise ValueError(
+                    "collection_note is only recorded when a conversation was completed"
+                )
+        return self
+
+
+class EvidenceSignal(BaseModel):
+    signal: Literal[
+        "outlet_qr",
+        "manual_confirmation",
+        "browser_location",
+        "self_reported_record",
+    ]
+    label: str
+    value: str
+    status: str
+    limitation: str
+
+
+class WorkflowVisitSummary(BaseModel):
+    visit_id: int
+    visit_ref: str
+    visit_date: str
+    outlet_code: str
+    outlet_name: str
+    outlet_display_name: str
+    outlet_type: str
+    town: Optional[str]
+    owner_name: str
+    outcome: WorkflowOutcome
+    outcome_label: str
+    outcome_note: str
+    blocker: Optional[str]
+    order_interest: Optional[str]
+    order_interest_label: Optional[str]
+    collection_discussion: Optional[str]
+    collection_discussion_label: Optional[str]
+    collection_note: Optional[str]
+    agreed_action: Optional[str]
+    responsible_person: Optional[str]
+    follow_up_date: Optional[str]
+    follow_up: Optional[CommitmentItem]
+    created_follow_ups: list[CommitmentItem]
+    completed_follow_ups: list[CommitmentItem]
+    evidence: list[EvidenceSignal]
+    limitations: list[str]
+    saved_message: str
+
+
+class WorkflowVisitResponse(BaseModel):
+    visit: AppVisitItem
+    summary: WorkflowVisitSummary
+    created_follow_ups: list[CommitmentItem]
+    completed_follow_ups: list[CommitmentItem]
+    idempotent_replay: bool
+    message: str

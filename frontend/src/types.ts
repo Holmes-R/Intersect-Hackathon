@@ -7,6 +7,14 @@ export type OutcomeTag =
   | "no_order"
   | "owner_unavailable"
   | "other";
+export type WorkflowOutcome =
+  | "conversation_completed"
+  | "owner_unavailable"
+  | "shop_closed"
+  | "visit_not_completed";
+export type LocationStatus = "captured" | "denied" | "unavailable" | "not_requested";
+export type QrSource = "camera_scan" | "demo_alternative" | "manual_entry";
+export type WorkflowStep = "confirm" | "conversation" | "follow_up";
 export type DueState = "overdue" | "due_today" | "upcoming" | "completed";
 export type BillingMonthState = "recorded" | "explicit_zero" | "no_recorded_billing";
 export type TerritoryStatus =
@@ -161,6 +169,12 @@ export interface AppVisitItem {
   outcome_note: string;
   created_at: string;
   source: "demo_app";
+  workflow_outcome?: WorkflowOutcome | null;
+  workflow_outcome_label?: string | null;
+  blocker?: string | null;
+  agreed_action?: string | null;
+  responsible_person?: string | null;
+  follow_up_date?: string | null;
 }
 
 export interface CommitmentItem {
@@ -179,6 +193,7 @@ export interface CommitmentItem {
   updated_at: string;
   completed_at: string | null;
   completion_note: string | null;
+  responsible_person?: string | null;
   source_visit_id: number | null;
   source_visit_ref: string | null;
 }
@@ -409,6 +424,148 @@ export interface OutletBriefResponse {
   latest_recorded_visit: LatestRecordedVisit | null;
   open_commitments_from_new_visits: CommitmentItem[];
   suggestion_context: SuggestionContext | null;
+  workflow: WorkflowContext | null;
+}
+
+export interface WorkflowPrompt {
+  id: string;
+  kind:
+    | "performance"
+    | "blocker"
+    | "outlet_type_check"
+    | "interest_collection"
+    | "next_step";
+  label: string;
+  text: string;
+  basis: string;
+}
+
+export interface WorkflowOutcomeOption {
+  value: WorkflowOutcome;
+  label: string;
+  description: string;
+  requires_conversation: boolean;
+}
+
+export interface WorkflowLabeledOption {
+  value: string;
+  label: string;
+  description: string;
+}
+
+export interface WorkflowContext {
+  qr_payload: string;
+  qr_payload_format: string;
+  qr_label_title: string;
+  qr_label_note: string;
+  manual_confirmation_note: string;
+  conversation_template_id: string;
+  conversation_template_name: string;
+  conversation_template_notice: string;
+  prompts: WorkflowPrompt[];
+  outcomes: WorkflowOutcomeOption[];
+  order_interest_options: WorkflowLabeledOption[];
+  collection_discussion_options: WorkflowLabeledOption[];
+  evidence_limitations: string[];
+  suggested_follow_up_date: string;
+}
+
+export interface QrValidateRequest {
+  outlet_code: string;
+  qr_payload: string;
+}
+
+export interface QrValidateResponse {
+  valid: true;
+  outlet_code: string;
+  qr_payload: string;
+  message: string;
+  limitation: string;
+}
+
+export interface LocationEvidence {
+  latitude: number;
+  longitude: number;
+  accuracy_m: number;
+  captured_at: string;
+}
+
+export interface OutletConfirmation {
+  method: "qr" | "manual";
+  qr_payload?: string;
+  qr_source?: QrSource;
+  manual_reason?: string;
+}
+
+export type OrderInterest = "interested" | "needs_follow_up" | "not_interested" | "not_discussed";
+export type CollectionDiscussion =
+  | "not_discussed"
+  | "discussed_no_commitment"
+  | "discussed_follow_up_needed";
+
+export interface WorkflowVisitCreateRequest {
+  outlet_code: string;
+  client_request_id: string;
+  outcome: WorkflowOutcome;
+  confirmation: OutletConfirmation;
+  location_status: LocationStatus;
+  location?: LocationEvidence | null;
+  outcome_note?: string | null;
+  blocker?: string | null;
+  order_interest?: OrderInterest | null;
+  collection_discussion?: CollectionDiscussion | null;
+  collection_note?: string | null;
+  agreed_action?: string | null;
+  responsible_person?: string | null;
+  follow_up_date?: string | null;
+  completed_commitment_ids: number[];
+}
+
+export interface EvidenceSignal {
+  signal: "outlet_qr" | "manual_confirmation" | "browser_location" | "self_reported_record";
+  label: string;
+  value: string;
+  status: string;
+  limitation: string;
+}
+
+export interface WorkflowVisitSummary {
+  visit_id: number;
+  visit_ref: string;
+  visit_date: string;
+  outlet_code: string;
+  outlet_name: string;
+  outlet_display_name: string;
+  outlet_type: string;
+  town: string | null;
+  owner_name: string;
+  outcome: WorkflowOutcome;
+  outcome_label: string;
+  outcome_note: string;
+  blocker: string | null;
+  order_interest: string | null;
+  order_interest_label: string | null;
+  collection_discussion: string | null;
+  collection_discussion_label: string | null;
+  collection_note: string | null;
+  agreed_action: string | null;
+  responsible_person: string | null;
+  follow_up_date: string | null;
+  follow_up: CommitmentItem | null;
+  created_follow_ups: CommitmentItem[];
+  completed_follow_ups: CommitmentItem[];
+  evidence: EvidenceSignal[];
+  limitations: string[];
+  saved_message: string;
+}
+
+export interface WorkflowVisitResponse {
+  visit: AppVisitItem;
+  summary: WorkflowVisitSummary;
+  created_follow_ups: CommitmentItem[];
+  completed_follow_ups: CommitmentItem[];
+  idempotent_replay: boolean;
+  message: string;
 }
 
 export interface FollowUpsResponse {

@@ -23,7 +23,10 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `GET` | `/api/health` | none | Liveness/readiness: database ready, dataset hash, latest reporting month. |
 | `GET` | `/api/bootstrap` | none | App bootstrap: demo/data notices, derived dates, 12 BDM summaries, outcome tag options, dataset counts. |
 | `GET` | `/api/outlets` | `X-Demo-BDM` | Territory-scoped (or linked-inclusive) outlet queue with priority reasons. |
-| `GET` | `/api/outlets/{outlet_code}` | `X-Demo-BDM` | Outlet brief if the outlet is in the selected BDM's scope. |
+| `GET` | `/api/outlets/{outlet_code}` | `X-Demo-BDM` | Outlet brief if the outlet is in the selected BDM's scope, including central workflow context. |
+| `GET` | `/api/outlets/{outlet_code}/workflow` | `X-Demo-BDM` | Central field-workflow configuration/context for an accessible outlet (QR payload, outcomes, prompts, options). |
+| `POST` | `/api/workflow/validate-qr` | `X-Demo-BDM` | Validate a scanned/entered outlet QR payload against the selected outlet. |
+| `POST` | `/api/visits/workflow` | `X-Demo-BDM` | Save a guided workflow visit + optional follow-up transactionally, idempotently by `client_request_id`. |
 | `GET` | `/api/my-day` | `X-Demo-BDM` | My Day workspace: period context, rule info, saved plan, active suggestions, dismissed suggestions and accessible outlet picker. |
 | `PUT` | `/api/my-day/rules` | `X-Demo-BDM` | Save the selected BDM's rule thresholds and return the recalculated My Day response. |
 | `POST` | `/api/my-day/plan` | `X-Demo-BDM` | Add one accessible outlet to today's plan (idempotent). |
@@ -32,7 +35,7 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `POST` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Dismiss an active suggestion (BDM override) with an optional note. |
 | `DELETE` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Restore a previously dismissed suggestion. |
 | `GET` | `/api/follow-ups` | `X-Demo-BDM` | Open and recently completed follow-ups for the selected BDM. |
-| `POST` | `/api/visits` | `X-Demo-BDM` | Record a demo visit, optionally creating and/or resolving follow-ups in one transaction. |
+| `POST` | `/api/visits` | `X-Demo-BDM` | Legacy simple demo visit endpoint, optionally creating and/or resolving follow-ups in one transaction (the UI uses the guided workflow endpoint). |
 | `PATCH` | `/api/follow-ups/{id}` | `X-Demo-BDM` | Complete or reschedule one of the selected BDM's follow-ups. |
 | `GET` | `/api/data-quality` | none | Shared data-quality summary: counts, missing fields, unassigned outlets, suspected duplicates, latest import issues. |
 | `GET` | `/api/manager/summary` | none | Shared manager view: per-territory totals plus the full data-quality summary. |
@@ -75,8 +78,104 @@ Response (`OutletBriefResponse`):
 - `possible_duplicates[]`: related flagged outlets with evidence.
 - `quality_flags[]`: per-outlet data-quality warnings.
 - `conversation_context[]`: deterministic, data-grounded prompt lines.
+- `workflow`: central workflow context (`WorkflowContext`, same shape as `GET /api/outlets/{outlet_code}/workflow`), populated for every accessible brief. Includes `qr_payload` (`VC1|OUTLET|<outlet_code>`), `qr_payload_format`, `qr_label_title`, `qr_label_note`, `manual_confirmation_note`, `conversation_template_id` (`proposed-field-visit-v1`), `conversation_template_name`, `conversation_template_notice`, `prompts[]` (at most five: `id`, `kind`, `label`, `text`, `basis`, tailored by normalized outlet type and available billing facts), `outcomes[]` (`value`, `label`, `description`, `requires_conversation`), `order_interest_options[]`, `collection_discussion_options[]`, `evidence_limitations[]`, `suggested_follow_up_date` (business date + 2 days).
+- `app_visits[]` items saved via the workflow also include optional `workflow_outcome`, `workflow_outcome_label`, `blocker`, `agreed_action`, `responsible_person`, `follow_up_date`; `CommitmentItem` includes optional `responsible_person`.
 
 Errors: `401` missing/unknown demo BDM; `404` outlet missing or outside the selected BDM's scope (the two cases are not distinguished in the status code; the message distinguishes them).
+
+### `GET /api/outlets/{outlet_code}/workflow`
+
+Returns the central field-workflow context (`WorkflowContext`) for the selected outlet without loading the rest of the brief. All values come from `backend/app/workflow_config.py` plus stored outlet/billing facts; the template is **proposed demo configuration, not supplied business policy**. Prompts are deterministic, ≤5, tailored by normalized outlet type (`General Trade`, `Mobile Specialist`, `Premium Reseller`, `Multi-Yard`, with a fallback) and mention only available billing facts (missing months described as “no recorded billing”, never zero).
+
+Errors: `401` missing/unknown demo BDM; `404` unknown outlet or outside the selected BDM's scope.
+
+### `POST /api/workflow/validate-qr`
+
+Request body (`QrValidateRequest`):
+
+```json
+{
+  "outlet_code": "OA0008",
+  "qr_payload": "VC1|OUTLET|OA0008"
+}
+```
+
+Validates that the payload matches the format `VC1|OUTLET|<outlet_code>`, names an existing outlet in the dataset, and matches the selected outlet. Whitespace around the payload/code is stripped. Returns `200` (`QrValidateResponse`):
+
+```json
+{
+  "valid": true,
+  "outlet_code": "OA0008",
+  "qr_payload": "VC1|OUTLET|OA0008",
+  "message": "Outlet label matched OA0008. Static QR/label matching only confirms the label used; it is not proof of a conversation or physical presence.",
+  "limitation": "Static outlet QR/label matching is a supporting signal only. It is not proof that a conversation occurred or that the BDM was physically present."
+}
+```
+
+Errors: `401`; `404` unknown outlet/outside scope; `422` domain validation with `detail`:
+- `Unrecognized QR payload. Expected a Visit Companion outlet label in the form VC1|OUTLET|<outlet_code>.`
+- `Unknown outlet QR label: outlet <code> does not exist in the dataset.`
+- `QR mismatch: this label belongs to outlet <other_code> (<name>), but the selected outlet is <outlet_code>. ...`
+
+Validation only confirms the label used; static QR/no-camera payloads are not evidence of presence or a conversation.
+
+### `POST /api/visits/workflow`
+
+Saves a guided visit and optionally creates one follow-up and/or resolves existing open follow-ups in one SQLite transaction.
+
+Request body (`WorkflowVisitCreateRequest`):
+
+```json
+{
+  "outlet_code": "OA0008",
+  "client_request_id": "wf-0b6f1c0e-6d38-4f4b-9f7e-9e6a3f2c8f10",
+  "outcome": "conversation_completed",
+  "confirmation": {
+    "method": "qr",
+    "qr_payload": "VC1|OUTLET|OA0008",
+    "qr_source": "camera_scan"
+  },
+  "location_status": "captured",
+  "location": {
+    "latitude": 11.0168,
+    "longitude": 76.9558,
+    "accuracy_m": 18.5,
+    "captured_at": "2026-08-01T09:15:00.000Z"
+  },
+  "outcome_note": "Owner reviewed June–July units and asked for a demo unit.",
+  "blocker": "Display stock is low before festival week.",
+  "order_interest": "interested",
+  "collection_discussion": "discussed_follow_up_needed",
+  "collection_note": "Owner will review terms; not verified payment.",
+  "agreed_action": "Share demo unit and price list on WhatsApp",
+  "responsible_person": "BDM012",
+  "follow_up_date": "2026-08-05",
+  "completed_commitment_ids": []
+}
+```
+
+Fields and rules:
+
+- `outlet_code`: accessible outlet for this BDM.
+- `client_request_id`: 8–100 chars, stable across retries of the same draft. Unique per `(bdm_code, client_request_id)`.
+- `outcome`: `conversation_completed` | `owner_unavailable` | `shop_closed` | `visit_not_completed`.
+- `confirmation` (`OutletConfirmation`):
+  - `method = "qr"`: `qr_payload` required (validated against the outlet as above); optional `qr_source` = `camera_scan` | `demo_alternative` | `manual_entry`; `manual_reason` must be omitted/null.
+  - `method = "manual"`: non-blank `manual_reason` required (whitespace collapsed, ≤300 chars); `qr_payload` and `qr_source` must be omitted/null.
+- `location_status`: `not_requested` (default) | `captured` | `denied` | `unavailable`. `location` (lat/lng ranges, non-negative `accuracy_m`, ISO-8601 `captured_at`) is required **only** when `captured` and rejected otherwise. Denied/unavailable never blocks saving; no coordinates are stored in those cases.
+- `conversation_completed` requires non-blank `outcome_note` (≤1000), `blocker` (≤300), `order_interest`, `collection_discussion`, `agreed_action` (≤300), `responsible_person` (≤120) and `follow_up_date`. `order_interest` = `interested` | `needs_follow_up` | `not_interested` | `not_discussed`; `collection_discussion` = `not_discussed` | `discussed_no_commitment` | `discussed_follow_up_needed`; optional `collection_note` ≤500.
+- Unsuccessful outcomes accept only optional `outcome_note` (and an optional complete follow-up triplet); sending `order_interest`, `collection_discussion` or `collection_note` is rejected (`422`). Conversation answers are never required for unsuccessful visits.
+- Follow-up fields `agreed_action`, `responsible_person` and `follow_up_date` must be supplied together; `follow_up_date` must be on/after the demo business date.
+- `completed_commitment_ids` (≤50): each must exist, belong to the same BDM and outlet, and still be open.
+
+Behavior:
+
+- New save returns `201` (`WorkflowVisitResponse`): `visit` (`AppVisitItem`, `visit_date` = demo business date), `summary` (`WorkflowVisitSummary`), `created_follow_ups[]`, `completed_follow_ups[]`, `idempotent_replay: false`, `message`.
+- `summary` includes `visit_ref`, outlet identity/type/town/owner, `outcome`/`outcome_label`, `outcome_note`, `blocker`, `order_interest(_label)`, `collection_discussion(_label)`, `collection_note`, `agreed_action`, `responsible_person`, `follow_up_date`, `follow_up`, `created_follow_ups`, `completed_follow_ups`, `evidence[]` (separate signals `outlet_qr` or `manual_confirmation`, `browser_location`, `self_reported_record`, each with `label`, `value`, `status`, `limitation`) and `limitations[]`.
+- Orders interest and collection discussion are self-reported: no fulfilled order, verified payment, outstanding balance or receivables amount is created.
+- **Idempotent replay:** a later request with the same BDM + `client_request_id` and same outlet returns the original visit+summary with `200`, `idempotent_replay: true`, and does not create another visit/follow-up. Reusing the id for a different outlet returns `422`. This guards double-taps/retries and responses lost after commit. The frontend also blocks concurrent in-flight clicks and keeps the same id on retry.
+
+Errors: `401`; `404` unknown/outside-scope outlet; `422` invalid QR/mismatch, follow-up date before business date, incomplete conversation fields, conversation fields sent for unsuccessful outcome, partial follow-up triplet, invalid location pairing, invalid/missing commitment, `client_request_id` reused for another outlet, or schema validation failure.
 
 ### `GET /api/my-day`
 
@@ -217,8 +316,8 @@ No authentication; shared unscoped demo views with explicit notices.
 
 | Code | Meaning in this API |
 | --- | --- |
-| `200` / `201` | Success / created visit |
+| `200` / `201` | Success / created visit (workflow replay returns `200` with `idempotent_replay: true`; new workflow save returns `201`) |
 | `401` | Missing or unknown `X-Demo-BDM` header on a scoped endpoint (demo auth notice in `detail`) |
 | `404` | Outlet outside the selected BDM's demo scope, follow-up not owned by the selected BDM, or unknown code |
-| `422` | Domain rule violation (past due date, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings) or request schema validation |
+| `422` | Domain rule violation (past due date, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings, invalid/mismatched/unknown QR label, incomplete workflow conversation fields, conversation fields on an unsuccessful outcome, partial follow-up triplet, location-field pairing, id reused for another outlet) or request schema validation |
 | `500` | Unexpected local database error (logged server-side; generic message returned) |

@@ -120,7 +120,25 @@ CREATE TABLE IF NOT EXISTS app_visits (
     visit_date TEXT NOT NULL,
     outcome_tag TEXT,
     outcome_note TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    client_request_id TEXT,
+    workflow_outcome TEXT,
+    blocker TEXT,
+    order_interest TEXT,
+    collection_discussion TEXT,
+    collection_note TEXT,
+    agreed_action TEXT,
+    responsible_person TEXT,
+    follow_up_date TEXT,
+    confirmation_method TEXT,
+    qr_source TEXT,
+    confirmation_qr_payload TEXT,
+    manual_reason TEXT,
+    location_status TEXT,
+    location_latitude REAL,
+    location_longitude REAL,
+    location_accuracy_m REAL,
+    location_captured_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_visits_bdm
@@ -141,7 +159,8 @@ CREATE TABLE IF NOT EXISTS commitments (
     updated_at TEXT NOT NULL,
     completed_at TEXT,
     completed_visit_id INTEGER REFERENCES app_visits(id),
-    completion_note TEXT
+    completion_note TEXT,
+    responsible_person TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_commitments_bdm_status
@@ -216,10 +235,55 @@ def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "app_visits": [
+        ("client_request_id", "TEXT"),
+        ("workflow_outcome", "TEXT"),
+        ("blocker", "TEXT"),
+        ("order_interest", "TEXT"),
+        ("collection_discussion", "TEXT"),
+        ("collection_note", "TEXT"),
+        ("agreed_action", "TEXT"),
+        ("responsible_person", "TEXT"),
+        ("follow_up_date", "TEXT"),
+        ("confirmation_method", "TEXT"),
+        ("qr_source", "TEXT"),
+        ("confirmation_qr_payload", "TEXT"),
+        ("manual_reason", "TEXT"),
+        ("location_status", "TEXT"),
+        ("location_latitude", "REAL"),
+        ("location_longitude", "REAL"),
+        ("location_accuracy_m", "REAL"),
+        ("location_captured_at", "TEXT"),
+    ],
+    "commitments": [
+        ("responsible_person", "TEXT"),
+    ],
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive migrations for databases created before the workflow columns."""
+    for table, columns in _MIGRATIONS.items():
+        existing = {
+            row["name"]
+            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for name, column_type in columns:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_app_visits_idempotency "
+        "ON app_visits(bdm_code, client_request_id) "
+        "WHERE client_request_id IS NOT NULL"
+    )
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.execute("PRAGMA journal_mode = WAL")
         conn.commit()
     finally:

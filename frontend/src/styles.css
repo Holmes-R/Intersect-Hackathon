@@ -2962,3 +2962,594 @@ code {
   padding: 13px 14px;
   line-height: 1.45;
 }
+
+/* ------------------------------------------------------------------ */
+/* Central guided visit workflow                                      */
+/* ------------------------------------------------------------------ */
+
+.workflow-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+}
+
+.workflow-head,
+.workflow-summary-head,
+.workflow-subcard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.workflow-kicker {
+  display: block;
+  color: var(--teal);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.workflow-head h2,
+.workflow-summary-head h2 {
+  margin-top: 2px;
+  color: var(--navy);
+  font-size: 1.08rem;
+  line-height: 1.3;
+}
+
+.workflow-restored {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid #f2d48a;
+  border-radius: 12px;
+  background: var(--gold-soft);
+  color: #6b4b05;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.workflow-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 4px 0 0;
+  list-style: none;
+}
+
+.workflow-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.workflow-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e4e7ec;
+  color: #475467;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.workflow-step-active {
+  border-color: var(--navy);
+  background: #eef2f9;
+  color: var(--navy);
+}
+
+.workflow-step-active .workflow-step-number {
+  background: var(--navy);
+  color: #fff;
+}
+
+.workflow-step-done {
+  border-color: #a6efc4;
+  background: var(--green-bg);
+  color: #085d3a;
+}
+
+.workflow-step-done .workflow-step-number {
+  background: var(--green);
+  color: #fff;
+}
+
+.workflow-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.workflow-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--navy);
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 0.84rem;
+}
+
+.workflow-identity strong {
+  color: var(--navy);
+  font-size: 0.95rem;
+}
+
+.workflow-identity-compact {
+  background: #fffdf7;
+}
+
+.workflow-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fcfcfd;
+}
+
+.workflow-subcard-head strong {
+  color: var(--ink);
+  font-size: 0.86rem;
+}
+
+.workflow-tag {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border: 1px solid #f2d48a;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: #6b4b05;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.qr-matched {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.qr-payload {
+  word-break: break-all;
+}
+
+.camera-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.camera-preview {
+  display: none;
+  width: 100%;
+  max-height: 240px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #0b1220;
+  object-fit: cover;
+}
+
+.camera-preview-active {
+  display: block;
+}
+
+.demo-alt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px dashed #b9c2d0;
+  border-radius: 12px;
+  background: #f8f9fb;
+}
+
+.inline-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.inline-input-row .input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.inline-input-row .btn {
+  flex-shrink: 0;
+}
+
+.evidence-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid rgba(20, 33, 61, 0.08);
+  border-radius: 12px;
+  background: #fbfaf7;
+}
+
+.evidence-preview-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 8px;
+  border-left: 3px solid #c5cedb;
+}
+
+.evidence-preview-row.evidence-good {
+  border-left-color: var(--green);
+}
+
+.evidence-preview-row.evidence-warn {
+  border-left-color: var(--amber);
+}
+
+.evidence-preview-row.evidence-info {
+  border-left-color: var(--blue);
+}
+
+.template-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fcfcfd;
+}
+
+.prompt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.prompt-card {
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.prompt-card p {
+  margin-top: 2px;
+}
+
+.prompt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.prompt-head strong {
+  color: var(--navy);
+}
+
+.outcome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.outcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 74px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+}
+
+.outcome-card strong {
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+
+.outcome-card-active {
+  border-color: var(--navy);
+  background: #eef2f9;
+  box-shadow: 0 0 0 2px rgba(20, 33, 61, 0.08);
+}
+
+.form-grid-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.workflow-save-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workflow-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+  border-color: #a6efc4;
+  background: #fbfefc;
+}
+
+.workflow-saved-message {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--green-bg);
+  color: #085d3a;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.workflow-summary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+
+.workflow-summary-grid > div {
+  padding: 8px 10px;
+  border: 1px solid rgba(20, 33, 61, 0.08);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.workflow-summary-grid dt {
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.workflow-summary-grid dd {
+  margin-top: 2px;
+  color: var(--ink);
+  font-size: 0.84rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.workflow-field-note {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.workflow-summary-wide {
+  grid-column: 1 / -1;
+}
+
+.workflow-subhead {
+  margin-top: 3px;
+  color: var(--navy);
+  font-size: 0.92rem;
+}
+
+.evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  list-style: none;
+}
+
+.evidence-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+  line-height: 1.4;
+}
+
+.evidence-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.workflow-limitations {
+  padding: 9px 11px;
+  border: 1px solid #f2d48a;
+  border-radius: 11px;
+  background: var(--gold-soft);
+  color: #5d450f;
+  line-height: 1.42;
+}
+
+.workflow-limitations ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 0.76rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Printable demo outlet QR labels                                    */
+/* ------------------------------------------------------------------ */
+
+.labels-page {
+  padding-bottom: 24px;
+}
+
+.labels-note {
+  margin-top: 4px;
+}
+
+.label-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.label-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: #fff;
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.label-card-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.label-card h2 {
+  color: var(--navy);
+  font-size: 1.02rem;
+  line-height: 1.25;
+}
+
+.label-code {
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.label-qr {
+  margin-top: 4px;
+}
+
+.label-qr img {
+  display: block;
+  width: 200px;
+  height: 200px;
+  max-width: 100%;
+  height: auto;
+}
+
+.label-payload {
+  font-size: 0.7rem;
+  color: #475467;
+  word-break: break-all;
+}
+
+.label-meta {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+
+.label-meta dt {
+  color: var(--muted);
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.label-meta dd {
+  font-size: 0.7rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.label-note {
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+@media (min-width: 560px) {
+  .form-grid-two,
+  .workflow-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .label-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .app-header,
+  .context-strip,
+  .bottom-nav,
+  .no-print,
+  .back-link {
+    display: none !important;
+  }
+  .app-frame {
+    max-width: none;
+    box-shadow: none !important;
+    background: #fff;
+  }
+  .app-main {
+    padding: 0 !important;
+  }
+  .label-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8mm;
+  }
+  .label-card {
+    border: 1px dashed #667085;
+    border-radius: 0;
+  }
+  .section-heading {
+    display: none;
+  }
+  .labels-page .section > .card.no-print,
+  .labels-page .footer-note.no-print {
+    display: none !important;
+  }
+}

@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from . import contracts as c
+from . import workflow_config as wc
 from .config import get_business_date_override
 from .db import get_meta
 from .normalize import collapse_ws, minutes_to_hhmm
@@ -645,6 +646,7 @@ def _commitment_item(row: sqlite3.Row, business_day: date) -> c.CommitmentItem:
         updated_at=row["updated_at"],
         completed_at=row["completed_at"],
         completion_note=row["completion_note"],
+        responsible_person=row["responsible_person"] if "responsible_person" in row.keys() else None,
         source_visit_id=row["source_visit_id"],
         source_visit_ref=row["source_visit_ref"],
     )
@@ -2093,6 +2095,28 @@ def _require_outlet_access(
     raise ScopeError("Outlet is outside the selected demo BDM's territory scope.")
 
 
+def _app_visit_item(row: sqlite3.Row) -> c.AppVisitItem:
+    workflow_outcome = row["workflow_outcome"] if "workflow_outcome" in row.keys() else None
+    return c.AppVisitItem(
+        id=row["id"],
+        visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
+        visit_date=row["visit_date"],
+        outcome_tag=row["outcome_tag"],
+        outcome_note=row["outcome_note"],
+        created_at=row["created_at"],
+        workflow_outcome=workflow_outcome,
+        workflow_outcome_label=(
+            wc.OUTCOME_LABELS.get(workflow_outcome) if workflow_outcome else None
+        ),
+        blocker=row["blocker"] if "blocker" in row.keys() else None,
+        agreed_action=row["agreed_action"] if "agreed_action" in row.keys() else None,
+        responsible_person=(
+            row["responsible_person"] if "responsible_person" in row.keys() else None
+        ),
+        follow_up_date=row["follow_up_date"] if "follow_up_date" in row.keys() else None,
+    )
+
+
 def _latest_recorded_visit(
     hist_row: Optional[sqlite3.Row],
     app_row: Optional[sqlite3.Row],
@@ -2118,7 +2142,11 @@ def _latest_recorded_visit(
             purpose=(
                 outcome_labels.get(app_row["outcome_tag"])
                 if app_row["outcome_tag"]
-                else None
+                else (
+                    wc.OUTCOME_LABELS.get(app_row["workflow_outcome"])
+                    if "workflow_outcome" in app_row.keys() and app_row["workflow_outcome"]
+                    else None
+                )
             ),
             remarks=app_row["outcome_note"],
             note=(
@@ -2223,17 +2251,7 @@ def get_outlet_brief(
         "ORDER BY created_at DESC, id DESC",
         (bdm_code, outlet_code),
     ).fetchall()
-    app_visits = [
-        c.AppVisitItem(
-            id=row["id"],
-            visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
-            visit_date=row["visit_date"],
-            outcome_tag=row["outcome_tag"],
-            outcome_note=row["outcome_note"],
-            created_at=row["created_at"],
-        )
-        for row in app_rows
-    ]
+    app_visits = [_app_visit_item(row) for row in app_rows]
 
     quality_flags = _quality_flags(outlet)
     possible_duplicates = _related_duplicates(conn, outlet)
@@ -2355,6 +2373,16 @@ def get_outlet_brief(
             "Records are kept separate until the business confirms."
         )
 
+    workflow = _build_workflow_context(
+        outlet=outlet,
+        summary=summary,
+        billing_series=billing_series,
+        unit_comparison=unit_comparison,
+        months=months,
+        business_day=business_day,
+        open_follow_ups=len(open_commitments),
+    )
+
     return c.OutletBriefResponse(
         outlet=_outlet_profile(outlet),
         bdm=bdm,
@@ -2376,6 +2404,7 @@ def get_outlet_brief(
         latest_recorded_visit=latest_recorded_visit,
         open_commitments_from_new_visits=open_commitments_from_new_visits,
         suggestion_context=suggestion_context,
+        workflow=workflow,
     )
 
 
@@ -2511,6 +2540,466 @@ def create_app_visit(
         created_follow_ups=fetch_items(created_commitment_ids),
         completed_follow_ups=fetch_items(completed_ids),
         message="Outcome recorded in the demo database.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Central field visit workflow: confirmation, conversation, idempotent save
+# ---------------------------------------------------------------------------
+
+
+def _build_workflow_context(
+    *,
+    outlet: sqlite3.Row,
+    summary: c.BillingSummary,
+    billing_series: c.BillingSeries,
+    unit_comparison: Optional[c.UnitComparison],
+    months: list[str],
+    business_day: date,
+    open_follow_ups: int,
+) -> c.WorkflowContext:
+    prompts_raw = wc.build_conversation_prompts(
+        outlet_type=outlet["outlet_type"],
+        town=outlet["town"],
+        has_recorded_billing=summary.has_recorded_billing,
+        latest_month=summary.latest_recorded_month,
+        latest_units=summary.latest_recorded_units,
+        latest_value=summary.latest_recorded_value,
+        recorded_month_count=summary.recorded_month_count,
+        supplied_month_count=len(months),
+        comparison_state=unit_comparison.state if unit_comparison else None,
+        comparison_text=unit_comparison.headline if unit_comparison else None,
+        open_follow_ups=open_follow_ups,
+    )
+    assert len(prompts_raw) <= 5
+    display = _display_name(outlet["name"], outlet["outlet_code"])
+    return c.WorkflowContext(
+        qr_payload=wc.qr_payload_for(outlet["outlet_code"]),
+        qr_payload_format=wc.QR_PREFIX + "<outlet_code>",
+        qr_label_title=f"Visit Companion demo outlet label — {display} ({outlet['outlet_code']})",
+        qr_label_note=wc.QR_LABEL_NOTE,
+        manual_confirmation_note=wc.MANUAL_CONFIRMATION_NOTE,
+        conversation_template_id=wc.CONVERSATION_TEMPLATE_ID,
+        conversation_template_name=wc.CONVERSATION_TEMPLATE_NAME,
+        conversation_template_notice=wc.CONVERSATION_TEMPLATE_NOTICE,
+        prompts=[c.WorkflowPrompt(**prompt) for prompt in prompts_raw],
+        outcomes=[c.WorkflowOutcomeOption(**item) for item in wc.WORKFLOW_OUTCOMES],
+        order_interest_options=[
+            c.WorkflowLabeledOption(**item) for item in wc.ORDER_INTEREST_OPTIONS
+        ],
+        collection_discussion_options=[
+            c.WorkflowLabeledOption(**item) for item in wc.COLLECTION_DISCUSSION_OPTIONS
+        ],
+        evidence_limitations=wc.evidence_limitations(),
+        suggested_follow_up_date=(business_day + timedelta(days=2)).isoformat(),
+    )
+
+
+def get_workflow_context(
+    conn: sqlite3.Connection, bdm_code: str, outlet_code: str
+) -> c.WorkflowContext:
+    require_bdm(conn, bdm_code)
+    _require_outlet_access(conn, bdm_code, outlet_code)
+    brief = get_outlet_brief(conn, bdm_code, outlet_code)
+    assert brief.workflow is not None
+    return brief.workflow
+
+
+def _validate_qr_payload_for_outlet(
+    conn: sqlite3.Connection, selected_outlet_code: str, qr_payload: str
+) -> str:
+    code = wc.parse_qr_payload(qr_payload)
+    if code is None:
+        raise DomainValidationError(
+            "Unrecognized QR payload. Expected a Visit Companion outlet label "
+            f"in the form {wc.QR_PREFIX}<outlet_code>."
+        )
+    known = conn.execute(
+        "SELECT outlet_code, name FROM outlets WHERE outlet_code = ?", (code,)
+    ).fetchone()
+    if known is None:
+        raise DomainValidationError(
+            f"Unknown outlet QR label: outlet {code} does not exist in the dataset."
+        )
+    if code != selected_outlet_code:
+        raise DomainValidationError(
+            f"QR mismatch: this label belongs to outlet {code} "
+            f"({_display_name(known['name'], code)}), but the selected outlet is "
+            f"{selected_outlet_code}. Open the matching outlet or use manual confirmation."
+        )
+    return code
+
+
+def validate_qr_payload(
+    conn: sqlite3.Connection, bdm_code: str, payload: c.QrValidateRequest
+) -> c.QrValidateResponse:
+    require_bdm(conn, bdm_code)
+    _require_outlet_access(conn, bdm_code, payload.outlet_code)
+    _validate_qr_payload_for_outlet(conn, payload.outlet_code, payload.qr_payload)
+    return c.QrValidateResponse(
+        valid=True,
+        outlet_code=payload.outlet_code,
+        qr_payload=payload.qr_payload,
+        message=(
+            f"Outlet label matched {payload.outlet_code}. Static QR/label matching only "
+            "confirms the label used; it is not proof of a conversation or physical presence."
+        ),
+        limitation=(
+            "Static outlet QR/label matching is a supporting signal only. It is not "
+            "proof that a conversation occurred or that the BDM was physically present."
+        ),
+    )
+
+
+def _workflow_visit_response(
+    conn: sqlite3.Connection,
+    bdm_code: str,
+    visit_id: int,
+    business_day: date,
+    *,
+    idempotent_replay: bool,
+) -> c.WorkflowVisitResponse:
+    row = conn.execute(
+        "SELECT av.*, o.name AS outlet_name, o.town AS outlet_town, "
+        "o.owner_name AS outlet_owner, o.outlet_type AS outlet_type "
+        "FROM app_visits av JOIN outlets o ON o.outlet_code = av.outlet_code "
+        "WHERE av.id = ? AND av.bdm_code = ?",
+        (visit_id, bdm_code),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Visit not found for this demo BDM.")
+
+    created_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.source_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
+        (visit_id, bdm_code),
+    ).fetchall()
+    created = [_commitment_item(item, business_day) for item in created_rows]
+    completed_rows = conn.execute(
+        _COMMITMENT_SELECT
+        + "WHERE c.completed_visit_id = ? AND c.bdm_code = ? ORDER BY c.id ASC",
+        (visit_id, bdm_code),
+    ).fetchall()
+    completed = [_commitment_item(item, business_day) for item in completed_rows]
+
+    outcome = row["workflow_outcome"]
+    outcome_label = wc.OUTCOME_LABELS.get(outcome, outcome or "Visit outcome")
+    order_interest = row["order_interest"]
+    collection_discussion = row["collection_discussion"]
+    qr_source = row["qr_source"] if "qr_source" in row.keys() else None
+
+    evidence: list[c.EvidenceSignal] = []
+    if row["confirmation_method"] == "qr":
+        source_labels = {
+            "camera_scan": "Camera QR scan matched outlet label",
+            "demo_alternative": "Demo QR label payload matched outlet (not a camera scan)",
+            "manual_entry": "Entered QR label payload matched outlet",
+        }
+        label = source_labels.get(qr_source, "Outlet QR label payload matched outlet")
+        value = f"Matched label {row['confirmation_qr_payload']}"
+        if qr_source == "demo_alternative":
+            value += " (clearly labelled demo alternative; no camera image captured)"
+        evidence.append(
+            c.EvidenceSignal(
+                signal="outlet_qr",
+                label=label,
+                value=value,
+                status="matched",
+                limitation=(
+                    "Static outlet label only confirms which label was used; it is not proof "
+                    "of a conversation or physical presence."
+                ),
+            )
+        )
+    elif row["confirmation_method"] == "manual":
+        evidence.append(
+            c.EvidenceSignal(
+                signal="manual_confirmation",
+                label="Outlet confirmed manually by BDM",
+                value=row["manual_reason"] or "No reason recorded",
+                status="self_reported",
+                limitation=(
+                    "Manually confirmed by the BDM with a recorded reason; not independent "
+                    "verification."
+                ),
+            )
+        )
+
+    location_status = row["location_status"] or "not_requested"
+    if location_status == "captured":
+        lat = row["location_latitude"]
+        lng = row["location_longitude"]
+        acc = row["location_accuracy_m"]
+        value = (
+            f"{lat:.5f}, {lng:.5f} (±{acc:.0f} m) at {row['location_captured_at']}"
+            if lat is not None and lng is not None and acc is not None
+            else "Captured location details unavailable"
+        )
+        evidence.append(
+            c.EvidenceSignal(
+                signal="browser_location",
+                label="Browser location captured (single reading)",
+                value=value,
+                status="captured",
+                limitation=(
+                    "Device-provided single reading, optional and not matched against outlet "
+                    "coordinates; not proof of a visit or conversation. No continuous tracking."
+                ),
+            )
+        )
+    elif location_status == "denied":
+        evidence.append(
+            c.EvidenceSignal(
+                signal="browser_location",
+                label="Browser location not captured — permission denied",
+                value="Location permission denied; visit continued without location",
+                status="denied",
+                limitation="No location evidence stored; location is not required to save a visit.",
+            )
+        )
+    elif location_status == "unavailable":
+        evidence.append(
+            c.EvidenceSignal(
+                signal="browser_location",
+                label="Browser location not captured — unavailable or timed out",
+                value="Location unavailable; visit continued without location",
+                status="unavailable",
+                limitation="No location evidence stored; location is not required to save a visit.",
+            )
+        )
+    else:
+        evidence.append(
+            c.EvidenceSignal(
+                signal="browser_location",
+                label="Browser location not requested",
+                value="No location captured",
+                status="not_requested",
+                limitation="No location evidence stored; location is optional.",
+            )
+        )
+    note_text = row["outcome_note"] or "No conversation note recorded"
+    evidence.append(
+        c.EvidenceSignal(
+            signal="self_reported_record",
+            label="Self-reported visit outcome",
+            value=f"{outcome_label}: {note_text}",
+            status="self_reported",
+            limitation=(
+                "Recorded by the BDM in this demo app; self-reported and not independently "
+                "verified as attendance, an order or a payment."
+            ),
+        )
+    )
+
+    saved_message = (
+        f"Already saved as {row['visit_ref']}; returned the existing visit without creating a duplicate."
+        if idempotent_replay
+        else f"Visit {row['visit_ref']} saved in the persistent demo database."
+    )
+    summary = c.WorkflowVisitSummary(
+        visit_id=row["id"],
+        visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
+        visit_date=row["visit_date"],
+        outlet_code=row["outlet_code"],
+        outlet_name=row["outlet_name"],
+        outlet_display_name=_display_name(row["outlet_name"], row["outlet_code"]),
+        outlet_type=row["outlet_type"],
+        town=row["outlet_town"],
+        owner_name=row["outlet_owner"],
+        outcome=outcome,
+        outcome_label=outcome_label,
+        outcome_note=row["outcome_note"] or "",
+        blocker=row["blocker"],
+        order_interest=order_interest,
+        order_interest_label=(
+            wc.ORDER_INTEREST_LABELS.get(order_interest) if order_interest else None
+        ),
+        collection_discussion=collection_discussion,
+        collection_discussion_label=(
+            wc.COLLECTION_DISCUSSION_LABELS.get(collection_discussion)
+            if collection_discussion
+            else None
+        ),
+        collection_note=row["collection_note"],
+        agreed_action=row["agreed_action"],
+        responsible_person=row["responsible_person"],
+        follow_up_date=row["follow_up_date"],
+        follow_up=created[0] if created else None,
+        created_follow_ups=created,
+        completed_follow_ups=completed,
+        evidence=evidence,
+        limitations=wc.evidence_limitations(),
+        saved_message=saved_message,
+    )
+    return c.WorkflowVisitResponse(
+        visit=_app_visit_item(row),
+        summary=summary,
+        created_follow_ups=created,
+        completed_follow_ups=completed,
+        idempotent_replay=idempotent_replay,
+        message=saved_message,
+    )
+
+
+def create_workflow_visit(
+    conn: sqlite3.Connection, bdm_code: str, payload: c.WorkflowVisitCreateRequest
+) -> c.WorkflowVisitResponse:
+    require_bdm(conn, bdm_code)
+    business_day = business_date(conn)
+    outlet_code = payload.outlet_code
+    outlet, _ = _require_outlet_access(conn, bdm_code, outlet_code)
+
+    # Idempotent replay: same BDM + client_request_id returns the original visit.
+    existing = conn.execute(
+        "SELECT id, outlet_code FROM app_visits WHERE bdm_code = ? AND client_request_id = ?",
+        (bdm_code, payload.client_request_id),
+    ).fetchone()
+    if existing is not None:
+        if existing["outlet_code"] != outlet_code:
+            raise DomainValidationError(
+                "client_request_id was already used for a different outlet."
+            )
+        return _workflow_visit_response(
+            conn, bdm_code, int(existing["id"]), business_day, idempotent_replay=True
+        )
+
+    if payload.confirmation.method == "qr":
+        assert payload.confirmation.qr_payload is not None
+        _validate_qr_payload_for_outlet(
+            conn, outlet_code, payload.confirmation.qr_payload
+        )
+
+    if payload.follow_up_date is not None and payload.follow_up_date < business_day:
+        raise DomainValidationError(
+            f"Follow-up date {payload.follow_up_date.isoformat()} cannot be before "
+            f"the demo business date ({business_day.isoformat()})."
+        )
+
+    completed_ids: list[int] = []
+    seen_ids: set[int] = set()
+    for cid in payload.completed_commitment_ids:
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            completed_ids.append(cid)
+    for cid in completed_ids:
+        crow = conn.execute(
+            "SELECT id, status, bdm_code, outlet_code FROM commitments WHERE id = ?",
+            (cid,),
+        ).fetchone()
+        if crow is None:
+            raise DomainValidationError(f"Follow-up {cid} does not exist.")
+        if crow["bdm_code"] != bdm_code:
+            raise DomainValidationError(
+                f"Follow-up {cid} belongs to a different demo BDM."
+            )
+        if crow["outlet_code"] != outlet_code:
+            raise DomainValidationError(
+                f"Follow-up {cid} belongs to a different outlet."
+            )
+        if crow["status"] != "open":
+            raise DomainValidationError(f"Follow-up {cid} is already completed.")
+
+    now = utc_now_iso()
+    loc = payload.location
+    confirmation = payload.confirmation
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-check inside the write transaction to close concurrent retries.
+        race = conn.execute(
+            "SELECT id, outlet_code FROM app_visits WHERE bdm_code = ? AND client_request_id = ?",
+            (bdm_code, payload.client_request_id),
+        ).fetchone()
+        if race is not None:
+            conn.rollback()
+            if race["outlet_code"] != outlet_code:
+                raise DomainValidationError(
+                    "client_request_id was already used for a different outlet."
+                )
+            return _workflow_visit_response(
+                conn, bdm_code, int(race["id"]), business_day, idempotent_replay=True
+            )
+
+        cursor = conn.execute(
+            "INSERT INTO app_visits("
+            "visit_ref, bdm_code, outlet_code, visit_date, outcome_tag, outcome_note, created_at, "
+            "client_request_id, workflow_outcome, blocker, order_interest, collection_discussion, "
+            "collection_note, agreed_action, responsible_person, follow_up_date, "
+            "confirmation_method, qr_source, confirmation_qr_payload, manual_reason, "
+            "location_status, location_latitude, location_longitude, location_accuracy_m, "
+            "location_captured_at"
+            ") VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                bdm_code,
+                outlet_code,
+                business_day.isoformat(),
+                payload.outcome_note or "",
+                now,
+                payload.client_request_id,
+                payload.outcome,
+                payload.blocker,
+                payload.order_interest,
+                payload.collection_discussion,
+                payload.collection_note,
+                payload.agreed_action,
+                payload.responsible_person,
+                payload.follow_up_date.isoformat() if payload.follow_up_date else None,
+                confirmation.method,
+                confirmation.qr_source,
+                confirmation.qr_payload,
+                confirmation.manual_reason,
+                payload.location_status,
+                loc.latitude if loc else None,
+                loc.longitude if loc else None,
+                loc.accuracy_m if loc else None,
+                loc.captured_at if loc else None,
+            ),
+        )
+        visit_id = int(cursor.lastrowid)
+        visit_ref = f"APP-{visit_id:05d}"
+        conn.execute(
+            "UPDATE app_visits SET visit_ref = ? WHERE id = ?", (visit_ref, visit_id)
+        )
+        if payload.agreed_action and payload.follow_up_date:
+            ccur = conn.execute(
+                "INSERT INTO commitments(commitment_ref, bdm_code, outlet_code, "
+                "source_visit_id, description, due_date, status, created_at, updated_at, "
+                "responsible_person) VALUES (NULL, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+                (
+                    bdm_code,
+                    outlet_code,
+                    visit_id,
+                    payload.agreed_action,
+                    payload.follow_up_date.isoformat(),
+                    now,
+                    now,
+                    payload.responsible_person,
+                ),
+            )
+            cid = int(ccur.lastrowid)
+            conn.execute(
+                "UPDATE commitments SET commitment_ref = ? WHERE id = ?",
+                (f"FU-{cid:05d}", cid),
+            )
+        for cid in completed_ids:
+            conn.execute(
+                "UPDATE commitments SET status = 'done', completed_at = ?, updated_at = ?, "
+                "completed_visit_id = ?, completion_note = ? WHERE id = ? AND bdm_code = ?",
+                (
+                    now,
+                    now,
+                    visit_id,
+                    f"Resolved during demo visit {visit_ref}",
+                    cid,
+                    bdm_code,
+                ),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    return _workflow_visit_response(
+        conn, bdm_code, visit_id, business_day, idempotent_replay=False
     )
 
 

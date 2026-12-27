@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import type {
@@ -6,14 +6,10 @@ import type {
   BootstrapResponse,
   CommitmentItem,
   OutletBriefResponse,
-  OutcomeTag,
-  VisitCreateResponse,
 } from "../types";
 import {
   accessBasisLabel,
-  addDaysIso,
   billingStateLabel,
-  dueStateLabel,
   formatCount,
   formatInr,
   formatMonth,
@@ -26,6 +22,7 @@ import {
 } from "../utils";
 import { FollowUpCard } from "../components/FollowUpCard";
 import { SuggestionReasonList } from "../components/SuggestionReason";
+import { VisitWorkflow } from "../components/VisitWorkflow";
 import {
   EmptyState,
   ErrorBlock,
@@ -35,13 +32,7 @@ import {
   Pill,
   SectionHeading,
 } from "../components/States";
-import { AlertIcon, BackIcon, PlusIcon, ShieldIcon } from "../components/Icons";
-
-interface DraftCommitment {
-  key: number;
-  description: string;
-  dueDate: string;
-}
+import { AlertIcon, BackIcon, ShieldIcon } from "../components/Icons";
 
 export function OutletBriefPage({
   bootstrap,
@@ -59,24 +50,10 @@ export function OutletBriefPage({
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const [logOpen, setLogOpen] = useState(false);
-  const [outcomeTag, setOutcomeTag] = useState<OutcomeTag | "">("");
-  const [note, setNote] = useState("");
-  const [drafts, setDrafts] = useState<DraftCommitment[]>([]);
-  const [resolveIds, setResolveIds] = useState<Set<number>>(new Set());
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [success, setSuccess] = useState<VisitCreateResponse | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const draftKey = useRef(0);
 
   useEffect(() => {
     setData(null);
-    setSuccess(null);
-    setLogOpen(false);
-    setDrafts([]);
-    setResolveIds(new Set());
-    setFormError(null);
     setShowAllHistory(false);
   }, [outletCode, bdm.bdm_code]);
 
@@ -104,85 +81,6 @@ export function OutletBriefPage({
     () => (data ? data.commitments.filter((item) => item.status === "open") : []),
     [data],
   );
-
-  function addDraft() {
-    if (drafts.length >= 10) return;
-    draftKey.current += 1;
-    const baseDate = data?.business_date ?? bootstrap.business_date;
-    setDrafts((current) => [
-      ...current,
-      { key: draftKey.current, description: "", dueDate: addDaysIso(baseDate, 2) },
-    ]);
-  }
-
-  function updateDraft(key: number, patch: Partial<DraftCommitment>) {
-    setDrafts((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
-  }
-
-  function removeDraft(key: number) {
-    setDrafts((current) => current.filter((item) => item.key !== key));
-  }
-
-  function toggleResolve(id: number) {
-    setResolveIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  async function submitVisit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!data) return;
-    setFormError(null);
-    const trimmedNote = note.trim();
-    if (!trimmedNote) {
-      setFormError("Add a short outcome note so the visit record is useful later.");
-      return;
-    }
-    for (const draft of drafts) {
-      if (!draft.description.trim()) {
-        setFormError("Each new follow-up needs a description, or remove the row.");
-        return;
-      }
-      if (!draft.dueDate) {
-        setFormError("Each new follow-up needs a due date, or remove the row.");
-        return;
-      }
-      if (draft.dueDate < data.business_date) {
-        setFormError(
-          `Follow-up due dates cannot be before the demo business date (${formatShortDate(data.business_date)}).`,
-        );
-        return;
-      }
-    }
-    setSubmitting(true);
-    try {
-      const response = await api.createVisit({
-        outlet_code: data.outlet.outlet_code,
-        outcome_tag: outcomeTag || null,
-        outcome_note: trimmedNote,
-        commitments: drafts.map((draft) => ({
-          description: draft.description.trim(),
-          due_date: draft.dueDate,
-        })),
-        completed_commitment_ids: Array.from(resolveIds),
-      });
-      setSuccess(response);
-      setOutcomeTag("");
-      setNote("");
-      setDrafts([]);
-      setResolveIds(new Set());
-      setLogOpen(false);
-      refreshBootstrap();
-      reload();
-    } catch (err) {
-      setFormError(err instanceof ApiError ? err.detail : "Could not save the visit. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
 
   if (loading && !data) {
     return (
@@ -222,7 +120,6 @@ export function OutletBriefPage({
 
   const { outlet, billing } = data;
   const visibleHistory = showAllHistory ? data.historical_visits : data.historical_visits.slice(0, 5);
-  const openFollowUpsHere = openCommitments;
   const completedFollowUpsHere = data.commitments.filter((item) => item.status === "done");
   const openNewVisitIds = new Set(data.open_commitments_from_new_visits.map((item) => item.id));
   const otherFollowUps = [
@@ -252,18 +149,6 @@ export function OutletBriefPage({
           </button>
         </InlineNotice>
       ) : null}
-
-      {success && (
-        <div className="success-banner" role="status">
-          <strong>Visit {success.visit.visit_ref} recorded.</strong>{" "}
-          {success.visit.visit_date} · {outcomeLabel(success.visit.outcome_tag, bootstrap.outcome_tags)}
-          {success.created_follow_ups.length > 0 &&
-            ` · ${success.created_follow_ups.length} follow-up${success.created_follow_ups.length === 1 ? "" : "s"} created`}
-          {success.completed_follow_ups.length > 0 &&
-            ` · ${success.completed_follow_ups.length} resolved`}
-          . Saved in the persistent demo database; the historical log was not modified.
-        </div>
-      )}
 
       <section className="hero-card brief-hero">
         <div className="hero-topline">
@@ -335,6 +220,16 @@ export function OutletBriefPage({
           </div>
         )}
       </section>
+
+      <VisitWorkflow
+        key={`${bdm.bdm_code}:${outlet.outlet_code}`}
+        data={data}
+        bdm={bdm}
+        onSaved={() => {
+          refreshBootstrap();
+          reload();
+        }}
+      />
 
       {data.suggestion_context && (
         <section className="section" aria-labelledby="why-heading">
@@ -809,190 +704,6 @@ export function OutletBriefPage({
         </section>
       )}
 
-      <section className="section" aria-labelledby="log-heading">
-        <SectionHeading title="Log this visit" />
-        <div className="card log-card">
-          {!logOpen ? (
-            <>
-              <p id="log-heading" className="card-intro">
-                Record what happened during this demo visit. New visits are stored separately from the imported
-                historical log and are dated with the demo business date ({formatShortDate(data.business_date)}).
-              </p>
-              <button type="button" className="btn btn-primary btn-block" onClick={() => setLogOpen(true)}>
-                <PlusIcon width={18} height={18} /> Log visit outcome
-              </button>
-            </>
-          ) : (
-            <form onSubmit={(event) => void submitVisit(event)} className="visit-form" noValidate>
-              <h3 id="log-heading">New demo visit · {formatShortDate(data.business_date)}</h3>
-              <p className="muted small">
-                No GPS or attendance verification is claimed. This is a self-reported record stored in the local
-                demo database.
-              </p>
-
-              <fieldset className="form-fieldset">
-                <legend>Outcome tag (optional)</legend>
-                <div className="choice-grid">
-                  <button
-                    type="button"
-                    className={`choice-chip ${outcomeTag === "" ? "choice-chip-active" : ""}`}
-                    aria-pressed={outcomeTag === ""}
-                    onClick={() => setOutcomeTag("")}
-                  >
-                    No tag
-                  </button>
-                  {bootstrap.outcome_tags.map((tag) => (
-                    <button
-                      key={tag.value}
-                      type="button"
-                      className={`choice-chip ${outcomeTag === tag.value ? "choice-chip-active" : ""}`}
-                      aria-pressed={outcomeTag === tag.value}
-                      onClick={() => setOutcomeTag(tag.value)}
-                    >
-                      {tag.label}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
-
-              <div className="form-row">
-                <label className="form-label" htmlFor="outcome-note">
-                  What happened? <span className="required">Required</span>
-                </label>
-                <textarea
-                  id="outcome-note"
-                  className="input textarea"
-                  rows={3}
-                  maxLength={1000}
-                  placeholder="e.g. Owner reviewed the new model; asked for a price list before ordering."
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                  disabled={submitting}
-                  required
-                />
-                <span className="muted small">{note.length}/1000</span>
-              </div>
-
-              {openFollowUpsHere.length > 0 && (
-                <fieldset className="form-fieldset">
-                  <legend>
-                    Resolve open follow-ups during this visit <span className="muted">(optional)</span>
-                  </legend>
-                  <div className="resolve-list">
-                    {openFollowUpsHere.map((item) => (
-                      <label key={item.id} className="resolve-item">
-                        <input
-                          type="checkbox"
-                          checked={resolveIds.has(item.id)}
-                          onChange={() => toggleResolve(item.id)}
-                          disabled={submitting}
-                        />
-                        <span>
-                          <strong>{item.description}</strong>
-                          <span className="muted small">
-                            {" "}
-                            · {item.commitment_ref} · due {formatShortDate(item.due_date)} ·{" "}
-                            {dueStateLabel(item.due_state, item.days_until_due)}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-
-              <fieldset className="form-fieldset">
-                <legend>
-                  New follow-up commitments <span className="muted">(optional)</span>
-                </legend>
-                {drafts.length === 0 && (
-                  <p className="muted small">None added. Add one if you promised a callback, demo or price list.</p>
-                )}
-                {drafts.map((draft, index) => (
-                  <div className="draft-commitment" key={draft.key}>
-                    <div className="form-row">
-                      <label className="form-label" htmlFor={`draft-desc-${draft.key}`}>
-                        Commitment {index + 1}
-                      </label>
-                      <input
-                        id={`draft-desc-${draft.key}`}
-                        className="input"
-                        type="text"
-                        maxLength={300}
-                        placeholder="e.g. Share price list on WhatsApp"
-                        value={draft.description}
-                        onChange={(event) => updateDraft(draft.key, { description: event.target.value })}
-                        disabled={submitting}
-                      />
-                    </div>
-                    <div className="draft-row">
-                      <div className="form-row">
-                        <label className="form-label" htmlFor={`draft-date-${draft.key}`}>
-                          Due date
-                        </label>
-                        <input
-                          id={`draft-date-${draft.key}`}
-                          className="input"
-                          type="date"
-                          min={data.business_date}
-                          value={draft.dueDate}
-                          onChange={(event) => updateDraft(draft.key, { dueDate: event.target.value })}
-                          disabled={submitting}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        onClick={() => removeDraft(draft.key)}
-                        disabled={submitting}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {drafts.length < 10 && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={addDraft}
-                    disabled={submitting}
-                  >
-                    <PlusIcon width={16} height={16} /> Add follow-up commitment
-                  </button>
-                )}
-              </fieldset>
-
-              {formError && (
-                <p className="form-error" role="alert">
-                  {formError}
-                </p>
-              )}
-
-              <div className="button-row">
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
-                  {submitting ? "Saving…" : "Save visit outcome"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    setLogOpen(false);
-                    setFormError(null);
-                  }}
-                  disabled={submitting}
-                >
-                  Cancel
-                </button>
-              </div>
-              <p className="muted small">
-                Saved via the selected demo identity ({bdm.bdm_code}). The source CSV files are never modified.
-              </p>
-            </form>
-          )}
-        </div>
-      </section>
-
       {otherFollowUps.length > 0 && (
         <section className="section" aria-labelledby="followups-heading">
           <SectionHeading
@@ -1024,7 +735,7 @@ export function OutletBriefPage({
         </p>
         {data.app_visits.length === 0 ? (
           <EmptyState title="No demo app visits recorded for this outlet yet">
-            Use “Log visit outcome” above to record one.
+            Use the guided visit workflow above to record one.
           </EmptyState>
         ) : (
           <div className="card-list" id="app-visits-heading">
@@ -1037,8 +748,34 @@ export function OutletBriefPage({
                   </div>
                   <Pill tone="accent">Demo app entry</Pill>
                 </div>
-                <p className="visit-outcome">{outcomeLabel(visit.outcome_tag, bootstrap.outcome_tags)}</p>
-                <p className="visit-note">{visit.outcome_note}</p>
+                <p className="visit-outcome">
+                  {visit.workflow_outcome_label ?? outcomeLabel(visit.outcome_tag, bootstrap.outcome_tags)}
+                </p>
+                <p className="visit-note">{visit.outcome_note || "No conversation note recorded."}</p>
+                {visit.workflow_outcome && (
+                  <div className="visit-facts">
+                    {visit.blocker && (
+                      <span>
+                        <strong>Blocker:</strong> {visit.blocker}
+                      </span>
+                    )}
+                    {visit.agreed_action && (
+                      <span>
+                        <strong>Action:</strong> {visit.agreed_action}
+                      </span>
+                    )}
+                    {visit.responsible_person && (
+                      <span>
+                        <strong>Responsible:</strong> {visit.responsible_person}
+                      </span>
+                    )}
+                    {visit.follow_up_date && (
+                      <span>
+                        <strong>Follow-up:</strong> {formatShortDate(visit.follow_up_date)}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <p className="muted small">
                   Saved in the persistent database {formatTimestamp(visit.created_at)} (system clock; the visit date
                   itself is the demo business date).
