@@ -153,7 +153,7 @@ function PickerFacts({ outlet }: { outlet: OutletPickerItem }) {
   return (
     <dl className="mini-stats">
       <div>
-        <dt>Recorded billing · supplied months</dt>
+        <dt>Recorded billing</dt>
         <dd>
           {billing.has_recorded_billing ? (
             <>
@@ -165,12 +165,12 @@ function PickerFacts({ outlet }: { outlet: OutletPickerItem }) {
               </span>
             </>
           ) : (
-            <span className="muted">No recorded billing (not treated as zero)</span>
+            <span className="muted">No billing data</span>
           )}
         </dd>
       </div>
       <div>
-        <dt>Last recorded visit · self-reported record</dt>
+        <dt>Last visit · self-reported</dt>
         <dd>
           {outlet.last_recorded_visit_date ? (
             <>
@@ -349,7 +349,7 @@ export function TodayPage({
     <div className="page page-my-day">
       <section className="hero-card myday-hero" aria-labelledby="myday-title">
         <div className="hero-topline">
-          <span className="eyebrow">My Day · rule-based planning · demo</span>
+          <span className="eyebrow">Your visits · demo</span>
           <span className="hero-date">{formatShortDate(businessDate)}</span>
         </div>
         <h1 id="myday-title">My Day</h1>
@@ -357,29 +357,33 @@ export function TodayPage({
           <strong>{bdm.name}</strong> · {territory} territory · {bdm.bdm_code}
         </p>
 
-        <div className="basis-grid" aria-label="Dates and reporting period">
-          <div className="basis-item">
-            <span className="basis-label">Demo business date (planning clock)</span>
-            <strong>{formatShortDate(data?.business_date ?? bootstrap.business_date)}</strong>
-            <span className="basis-note">Used for plan date, new visits and follow-up due dates.</span>
+        <details className="basis-details">
+          <summary>Planning date &amp; billing period</summary>
+          <div className="basis-grid" aria-label="Dates and reporting period">
+            <div className="basis-item">
+              <span className="basis-label">Demo business date (planning clock)</span>
+              <strong>{formatShortDate(data?.business_date ?? bootstrap.business_date)}</strong>
+              <span className="basis-note">Used for plan date, new visits and follow-up due dates.</span>
+            </div>
+            <div className="basis-item">
+              <span className="basis-label">Billing insights reporting period</span>
+              <strong>
+                {data
+                  ? data.reporting_period_label
+                  : loading
+                    ? "Loading reporting period…"
+                    : bootstrap.latest_reporting_month
+                      ? `Latest month ${formatMonth(bootstrap.latest_reporting_month)}`
+                      : "No reporting period"}
+              </strong>
+              <span className="basis-note">
+                Latest dataset reporting month:{" "}
+                {formatMonth(data?.latest_reporting_month ?? bootstrap.latest_reporting_month)}.
+              </span>
+            </div>
           </div>
-          <div className="basis-item">
-            <span className="basis-label">Billing insights reporting period</span>
-            <strong>
-              {data
-                ? data.reporting_period_label
-                : loading
-                  ? "Loading reporting period…"
-                  : bootstrap.latest_reporting_month
-                    ? `Latest month ${formatMonth(bootstrap.latest_reporting_month)}`
-                    : "No reporting period"}
-            </strong>
-            <span className="basis-note">
-              Latest dataset reporting month:{" "}
-              {formatMonth(data?.latest_reporting_month ?? bootstrap.latest_reporting_month)}.
-            </span>
-          </div>
-        </div>
+          {data && <p>{data.business_date_notice}</p>}
+        </details>
 
         <div className="stat-strip" aria-label="My Day summary">
           <div>
@@ -392,10 +396,7 @@ export function TodayPage({
             <span className="stat-value">
               {loading && !data ? "…" : formatCount(data?.counts.suggestion_count ?? 0)}
             </span>
-            <span className="stat-label">
-              rule suggestions
-              {data ? ` · ${formatCount(data.counts.reactivation_suggestion_count)} reactivation` : ""}
-            </span>
+            <span className="stat-label">suggested outlets</span>
           </div>
           <div>
             <span className="stat-value">
@@ -411,18 +412,12 @@ export function TodayPage({
           </div>
         </div>
 
-        {data && (
-          <details className="basis-details">
-            <summary>Date &amp; reporting period notice</summary>
-            <p>{data.business_date_notice}</p>
-          </details>
-        )}
       </section>
 
       {error ? (
         isAuthError ? (
           <InlineNotice tone="warn">
-            <strong>Demo identity no longer valid.</strong> {(error as ApiError).detail} Go to the BDM tab
+            <strong>Demo identity no longer valid.</strong> {(error as ApiError).detail} Go to Switch BDM
             and select a BDM again.
           </InlineNotice>
         ) : (
@@ -440,7 +435,13 @@ export function TodayPage({
 
       {!error && data && (
         <>
-          <section className="section" aria-labelledby="due-actions-heading">
+          <nav className="section-shortcuts" aria-label="My Day sections">
+            <a className="btn btn-secondary btn-small" href="#day-plan">Today’s plan</a>
+            <a className="btn btn-secondary btn-small" href="#day-suggestions">Suggestions</a>
+            <a className="btn btn-primary btn-small" href="#day-add">Find an outlet</a>
+            <a className="btn btn-secondary btn-small" href="#day-due">Due follow-ups</a>
+          </nav>
+          <section id="day-due" className="section" aria-labelledby="due-actions-heading">
             <SectionHeading
               title="Follow-up actions due"
               count={data.due_follow_ups.length}
@@ -451,9 +452,7 @@ export function TodayPage({
               }
             />
             <p id="due-actions-heading" className="muted small section-intro">
-              Open commitments due on or before the demo business date (overdue and due today) for{" "}
-              {bdm.name}. Complete an action with a short outcome or reschedule it with a reason.
-              Upcoming commitments are listed on the Follow-ups page.
+              Due today or overdue. Complete or reschedule each action.
             </p>
             {data.due_follow_ups.length === 0 ? (
               <EmptyState title="No follow-up actions due today">
@@ -473,21 +472,19 @@ export function TodayPage({
             )}
           </section>
 
-          <section className="section" aria-labelledby="plan-heading">
+          <section id="day-plan" className="section" aria-labelledby="plan-heading">
             <SectionHeading
               title="Today’s plan"
               count={data.plan.length}
               action={<span className="muted small">Saved per BDM · {data.business_date}</span>}
             />
             <p id="plan-heading" className="muted small section-intro">
-              Your ordered visit plan for the demo business date. Use the arrows to reorder; plan items,
-              order and manual additions are stored in the demo database.
+              Open an outlet to start a visit. Use the arrows to reorder your stops.
             </p>
 
             {data.plan.length === 0 ? (
               <EmptyState title="Today’s plan is empty">
-                Add a suggested outlet below, or search all accessible outlets to add one manually. Plan
-                items are saved in the demo database and are not reset on restart.
+                Choose a suggestion or use Find an outlet to add your first stop.
               </EmptyState>
             ) : (
               <div className="card-list">
@@ -534,8 +531,8 @@ export function TodayPage({
                       <div className="chip-row">
                         <Pill tone={item.source === "manual" ? "neutral" : "good"}>
                           {item.source === "manual"
-                            ? "Added manually by BDM"
-                            : "Accepted from suggestion"}
+                            ? "Added manually"
+                            : "Suggested"}
                         </Pill>
                         {item.is_reactivation && <Pill tone="accent">Reactivation</Pill>}
                         {item.outlet.scope_basis !== "territory" && (
@@ -550,8 +547,7 @@ export function TodayPage({
 
                       {item.reasons.length === 0 ? (
                         <p className="muted small quiet-row">
-                          No active suggestion rule triggered for this outlet. It is on the plan because
-                          the BDM added it manually.
+                          Manually added to your plan.
                         </p>
                       ) : (
                         <>
@@ -592,7 +588,7 @@ export function TodayPage({
                           ↓ Move down
                         </button>
                         <Link to={`/outlets/${code}`} className="btn btn-secondary btn-small">
-                          Open brief
+                          View outlet
                         </Link>
                         <button
                           type="button"
@@ -613,12 +609,10 @@ export function TodayPage({
             )}
           </section>
 
-          <section className="section" aria-labelledby="suggestions-heading">
+          <section id="day-suggestions" className="section" aria-labelledby="suggestions-heading">
             <SectionHeading title="Suggested outlets" count={data.counts.suggestion_count} />
             <p id="suggestions-heading" className="muted small section-intro">
-              Transparent rules, not machine learning. Reactivation opportunities are listed before
-              follow-up-only outlets so active outlets do not crowd them out. Add an outlet to accept it,
-              or dismiss it to override the suggestion.
+              Reactivation opportunities first. Add an outlet to your plan or dismiss it.
             </p>
 
             {data.suggestions.length === 0 ? (
@@ -760,7 +754,15 @@ export function TodayPage({
 
                             <PickerFacts outlet={item.outlet} />
 
-                            <SuggestionReasonList reasons={item.reasons} />
+                            <div className="plan-reason-chips">
+                              {item.reasons.map((reason) => (
+                                <Pill key={reason.rule_code} tone="neutral">{reason.rule_label}</Pill>
+                              ))}
+                            </div>
+                            <details className="inline-details">
+                              <summary>Why this outlet?</summary>
+                              <SuggestionReasonList reasons={item.reasons} />
+                            </details>
 
                             <div className="card-actions">
                               <button
@@ -774,7 +776,7 @@ export function TodayPage({
                                 {pending === addKey ? "Adding…" : "Add to plan"}
                               </button>
                               <Link to={`/outlets/${code}`} className="btn btn-secondary btn-small">
-                                Open brief
+                                View outlet
                               </Link>
                               <button
                                 type="button"
@@ -813,14 +815,11 @@ export function TodayPage({
             )}
           </section>
 
-          <section className="section" aria-labelledby="manual-add-heading">
+          <section id="day-add" className="section" aria-labelledby="manual-add-heading">
             <SectionHeading title="Add another outlet" />
             <div className="card manual-add-card">
               <p id="manual-add-heading" className="muted small card-intro">
-                Search all {formatCount(data.counts.accessible_outlets)} outlets you can access for{" "}
-                {bdm.name} ({formatCount(data.counts.territory_outlets)} territory +{" "}
-                {formatCount(data.counts.linked_outlets)} linked by visit history or follow-up). Use this
-                to override suggestions and add any outlet to today’s plan.
+                Search {formatCount(data.counts.accessible_outlets)} available outlets and add a stop.
               </p>
               <div className="search-box">
                 <SearchIcon width={18} height={18} />
@@ -993,7 +992,7 @@ export function TodayPage({
             />
             <details className="card rules-card">
               <summary id="rules-heading">
-                <span>How suggestions are produced & adjustable thresholds</span>
+                <span>How suggestions work</span>
                 <span className="rules-summary-hint">View / edit</span>
               </summary>
               <div className="rules-body">
@@ -1040,7 +1039,7 @@ export function TodayPage({
                       className="btn btn-primary btn-small"
                       disabled={!ruleDraft || pending !== null}
                     >
-                      {pending === "rules-save" ? "Saving…" : "Save & recalculate suggestions"}
+                      {pending === "rules-save" ? "Saving…" : "Save settings"}
                     </button>
                     <button
                       type="button"
@@ -1048,7 +1047,7 @@ export function TodayPage({
                       onClick={resetRules}
                       disabled={!ruleDraft || pending !== null}
                     >
-                      {pending === "rules-reset" ? "Resetting…" : "Restore default values"}
+                      {pending === "rules-reset" ? "Resetting…" : "Reset defaults"}
                     </button>
                   </div>
                 </form>

@@ -23,16 +23,15 @@ export function SelectBdmPage({
   return (
     <div className="page page-select">
       <section className="hero-card hero-select">
-        <span className="eyebrow">Demo authentication</span>
-        <h1>Choose a BDM to simulate</h1>
+        <span className="eyebrow">Get started · demo</span>
+        <h1>Choose your BDM</h1>
         <p>
-          Pick a Business Development Manager to preview their territory-scoped visit queue, outlet briefs and
-          follow-ups for the <strong>{formatShortDate(bootstrap.business_date)}</strong> demo business date.
+          Choose a Business Development Manager to see their visits and follow-ups.
         </p>
         <div className="notice notice-demo">
           <ShieldIcon width={19} height={19} />
           <div>
-            <strong>Demo access only.</strong> {bootstrap.demo_auth_notice}
+            <strong>Demo only.</strong> Choose a profile to explore. No login required.
           </div>
         </div>
       </section>
@@ -59,12 +58,11 @@ export function SelectBdmPage({
       <section aria-labelledby="bdm-list-heading">
         <div className="section-heading">
           <h2 id="bdm-list-heading">
-            Demo BDMs <span className="count-badge">{bootstrap.bdms.length}</span>
+            Your team <span className="count-badge">{bootstrap.bdms.length}</span>
           </h2>
         </div>
         <p className="muted small section-intro">
-          Selection is remembered only in this browser (localStorage) and sent with API requests as the{" "}
-          <code>X-Demo-BDM</code> header. It is not a login and does not protect data.
+          You can switch BDMs at any time. Your choice is remembered on this device.
         </p>
         <div className="bdm-grid">
           {bootstrap.bdms.map((bdm) => {
@@ -79,7 +77,7 @@ export function SelectBdmPage({
                     <span className="mono bdm-code">{bdm.bdm_code}</span>
                     <h3>{bdm.name}</h3>
                   </div>
-                  {isSelected && <Pill tone="good">Current demo session</Pill>}
+                  {isSelected && <Pill tone="good">Selected</Pill>}
                 </div>
                 <dl className="bdm-card-meta">
                   <div>
@@ -119,10 +117,14 @@ export function SelectBdmPage({
         </div>
       </section>
 
-      <InlineNotice tone="info">
+      <details className="card disclosure-card">
+        <summary>About this demo and its data</summary>
+        <p className="muted small">{bootstrap.demo_auth_notice}</p>
+        <InlineNotice tone="info">
         <AlertIcon width={16} height={16} style={{ verticalAlign: "-3px", marginRight: 6 }} />
         <strong>Data note.</strong> {bootstrap.data_notice}
       </InlineNotice>
+      </details>
     </div>
   );
 }

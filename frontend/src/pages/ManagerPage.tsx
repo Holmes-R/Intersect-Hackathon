@@ -225,10 +225,9 @@ export function ManagerPage({
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
-        <h1>Field follow-up & data quality</h1>
+        <h1>Team overview</h1>
         <p>
-          Read-only overview across all {bootstrap.counts.bdms} territories. This shared demo screen is
-          not scoped to one BDM and has no production access control.
+          Visits and follow-ups across {bootstrap.counts.bdms} territories. Read-only demo.
         </p>
         <div className="stat-strip">
           <div>
@@ -245,7 +244,7 @@ export function ManagerPage({
           </div>
           <div>
             <span className="stat-value">{formatCount(bootstrap.counts.app_visits)}</span>
-            <span className="stat-label">structured demo visits recorded</span>
+            <span className="stat-label">visits recorded</span>
           </div>
         </div>
       </section>
@@ -452,7 +451,7 @@ export function ManagerPage({
                 }
                 disabled={loading}
               >
-                <option value="">All acknowledgement statuses</option>
+                <option value="">Any acknowledgement status</option>
                 {ACK_FILTER_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}

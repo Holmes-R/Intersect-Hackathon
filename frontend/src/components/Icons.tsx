@@ -141,14 +141,16 @@ export function ShieldIcon(props: IconProps) {
 
 export function LogoMark() {
   return (
-    <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="#f4b942" />
+    <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <path d="M4 2h19.5L33 11.5V34H4V2Z" fill="#f2b33d" />
+      <path d="M23.5 2v9.5H33" stroke="#082a27" strokeWidth="1.5" />
+      <circle cx="28.3" cy="8.2" r="1.5" fill="#082a27" />
       <path
-        d="M10 17.2l3.9 3.8L22.5 11"
-        stroke="#14213d"
+        d="M10.5 19.2l4.2 4.1 10.1-10.5"
+        stroke="#082a27"
         strokeWidth="3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
       />
     </svg>
   );

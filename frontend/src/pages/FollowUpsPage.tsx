@@ -70,7 +70,7 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
     <div className="page page-followups">
       <section className="hero-card hero-compact">
         <span className="eyebrow">Follow-ups · demo</span>
-        <h1>Keep every commitment visible</h1>
+        <h1>Follow-ups</h1>
         <p>
           Commitments for <strong>{bdm.name}</strong> as of the demo business date{" "}
           <strong>{formatShortDate(data?.business_date ?? "")}</strong>.
@@ -84,9 +84,7 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
       </section>
 
       <InlineNotice tone="info">
-        Follow-ups are saved in the persistent demo database. Marking one complete requires a short
-        outcome; rescheduling requires a reason and stores the previous due date. Updates appear in
-        My Day, the outlet brief and the Manager view.
+        Complete an action with a short outcome, or reschedule it with a reason.
       </InlineNotice>
 
       <div className="segmented segmented-scroll" role="tablist" aria-label="Follow-up lists">
@@ -144,8 +142,7 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
               <div>
                 <strong>No open follow-ups</strong>
                 <p>
-                  Record a guided visit and agree an action with a follow-up date. It will appear
-                  here for this BDM only. Completed actions can be reviewed on the Completed tab.
+                  Add a follow-up when you save a visit. Finished actions appear under Completed.
                 </p>
               </div>
             </div>
@@ -248,7 +245,7 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
       )}
 
       <p className="muted small footer-note">
-        Need a visit record? Open an outlet brief from My Day or{" "}
+        Plan your next visit: {" "}
         <Link to="/today" className="text-link">
           return to My Day
         </Link>

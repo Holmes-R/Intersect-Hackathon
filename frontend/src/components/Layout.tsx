@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router-dom";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { BdmSummary, BootstrapResponse } from "../types";
 import { formatMonth, formatShortDate } from "../utils";
 import { FollowUpIcon, LogoMark, ManagerIcon, TodayIcon, UserIcon } from "./Icons";
@@ -20,15 +20,19 @@ export function Layout({
   children: ReactNode;
 }) {
   const location = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
   const onSelectPage = location.pathname === "/select";
 
   const navItems = [
-    { to: "/today", label: "Today", icon: <TodayIcon width={22} height={22} /> },
+    { to: "/today", label: "My Day", icon: <TodayIcon width={22} height={22} /> },
     { to: "/follow-ups", label: "Follow-ups", icon: <FollowUpIcon width={22} height={22} /> },
     { to: "/manager", label: "Manager", icon: <ManagerIcon width={22} height={22} /> },
     {
       to: "/select",
-      label: "BDM",
+      label: "Switch BDM",
       icon: selectedBdm ? (
         <span className="nav-avatar" aria-hidden="true">
           {initials(selectedBdm.name)}
@@ -41,6 +45,7 @@ export function Layout({
 
   return (
     <div className="app-frame">
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <header className="app-header">
         <div className="app-header-inner">
           <NavLink to={selectedBdm ? "/today" : "/select"} className="brand" aria-label="Visit Companion home">
@@ -59,7 +64,7 @@ export function Layout({
                 : "Select a demo BDM"
             }
           >
-            <span className="demo-tag">DEMO</span>
+            <span className="demo-tag">Demo</span>
             <span className="bdm-chip-name">
               {selectedBdm ? selectedBdm.name.split(" ")[0] : "Select BDM"}
             </span>
@@ -69,11 +74,11 @@ export function Layout({
 
       <div className="context-strip" role="note">
         <span>
-          <strong>Demo business date</strong> {formatShortDate(bootstrap.business_date)}
+          <strong>Demo date</strong> {formatShortDate(bootstrap.business_date)}
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          <strong>Latest reporting month</strong> {formatMonth(bootstrap.latest_reporting_month)}
+          <strong>Billing</strong> {formatMonth(bootstrap.latest_reporting_month)}
         </span>
         {!onSelectPage && selectedBdm && (
           <>
@@ -85,10 +90,10 @@ export function Layout({
         )}
       </div>
 
-      <main className="app-main">{children}</main>
+      <main id="main-content" className="app-main" tabIndex={-1}>{children}</main>
       <div className="app-demo-footnote">
         <NavLink to="/simulated-shopkeeper" className="text-link small">
-          Open separate simulated shopkeeper device (demo only)
+          Shopkeeper demo
         </NavLink>
       </div>
 

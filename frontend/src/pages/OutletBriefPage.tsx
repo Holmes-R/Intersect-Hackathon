@@ -175,29 +175,27 @@ export function OutletBriefPage({
             )}
           </div>
         </div>
-        <div className="basis-grid brief-basis" aria-label="Dates and reporting period">
-          <div className="basis-item">
-            <span className="basis-label">Demo business date (planning clock)</span>
-            <strong>{formatShortDate(data.business_date)}</strong>
-            <span className="basis-note">
-              New visits and follow-up due dates use this demo date, not the wall clock.
-            </span>
+        <details className="basis-details">
+          <summary>Planning date &amp; billing period</summary>
+          <div className="basis-grid brief-basis" aria-label="Dates and reporting period">
+            <div className="basis-item">
+              <span className="basis-label">Demo business date (planning clock)</span>
+              <strong>{formatShortDate(data.business_date)}</strong>
+              <span className="basis-note">
+                New visits and follow-up due dates use this demo date, not the wall clock.
+              </span>
+            </div>
+            <div className="basis-item">
+              <span className="basis-label">Reporting period for billing insights</span>
+              <strong>{data.reporting_period_label}</strong>
+              <span className="basis-note">
+                Latest dataset reporting month: {formatMonth(data.latest_reporting_month)}
+                {data.data_as_of ? ` · data as of ${formatShortDate(data.data_as_of)}` : ""}.
+              </span>
+            </div>
           </div>
-          <div className="basis-item">
-            <span className="basis-label">Reporting period for billing insights</span>
-            <strong>{data.reporting_period_label}</strong>
-            <span className="basis-note">
-              Latest dataset reporting month: {formatMonth(data.latest_reporting_month)}
-              {data.data_as_of ? ` · data as of ${formatShortDate(data.data_as_of)}` : ""}.
-            </span>
-          </div>
-        </div>
-        {data.business_date_notice && (
-          <details className="basis-details">
-            <summary>Date &amp; reporting period notice</summary>
-            <p>{data.business_date_notice}</p>
-          </details>
-        )}
+          {data.business_date_notice && <p>{data.business_date_notice}</p>}
+        </details>
         <div className="chip-row chip-row-hero">
           {outlet.status ? (
             <Pill tone={statusTone(outlet.status)}>{outlet.status}</Pill>
@@ -220,6 +218,13 @@ export function OutletBriefPage({
           </div>
         )}
       </section>
+
+      <nav className="section-shortcuts" aria-label="Outlet sections">
+        <a className="btn btn-primary btn-small" href="#visit-workflow">Record visit</a>
+        <a className="btn btn-secondary btn-small" href="#outlet-followups">Follow-ups</a>
+        <a className="btn btn-secondary btn-small" href="#outlet-billing">Billing</a>
+        <a className="btn btn-secondary btn-small" href="#outlet-history">Visit history</a>
+      </nav>
 
       <VisitWorkflow
         key={`${bdm.bdm_code}:${outlet.outlet_code}`}
@@ -330,7 +335,7 @@ export function OutletBriefPage({
         )}
       </section>
 
-      <section className="section" aria-labelledby="new-commitments-heading">
+      <section id="outlet-followups" className="section" aria-labelledby="new-commitments-heading">
         <SectionHeading
           title="Open commitments from new visits"
           count={data.open_commitments_from_new_visits.length}
@@ -373,7 +378,7 @@ export function OutletBriefPage({
         </div>
       </section>
 
-      <section className="section" aria-labelledby="billing-heading">
+      <section id="outlet-billing" className="section" aria-labelledby="billing-heading">
         <SectionHeading
           title="Recorded billing & unit trend"
           action={
@@ -533,8 +538,8 @@ export function OutletBriefPage({
         </div>
       </section>
 
-      <section className="section" aria-labelledby="master-heading">
-        <SectionHeading title="Outlet master" />
+      <details className="section card disclosure-card">
+        <summary>Outlet details</summary>
         <div className="card">
           <dl className="detail-grid" id="master-heading">
             <Field label="Outlet code" value={outlet.outlet_code} mono />
@@ -652,7 +657,7 @@ export function OutletBriefPage({
             />
           </dl>
         </div>
-      </section>
+      </details>
 
       <section className="section" aria-labelledby="flags-heading">
         <SectionHeading title="Data quality and visit flags" count={data.quality_flags.length} />
@@ -727,7 +732,7 @@ export function OutletBriefPage({
         </section>
       )}
 
-      <section className="section" aria-labelledby="app-visits-heading">
+      <section id="outlet-history" className="section" aria-labelledby="app-visits-heading">
         <SectionHeading title="Demo app visits" count={data.app_visits.length} />
         <p className="muted small section-intro">
           New visits recorded in this demo app, kept separately from the imported historical log. Stored in the
@@ -791,8 +796,8 @@ export function OutletBriefPage({
         )}
       </section>
 
-      <section className="section" aria-labelledby="history-heading">
-        <SectionHeading title="Imported historical visits" count={data.historical_visits.length} />
+      <details className="section card disclosure-card">
+        <summary>Imported visit history</summary>
         <p className="muted small section-intro">
           Read-only rows from <code>visit-log.csv</code> joined by BDM code and outlet code. These are self-reported
           log entries, not verified attendance. Dates use explicit day-first or ISO parsing.
@@ -843,7 +848,7 @@ export function OutletBriefPage({
             )}
           </>
         )}
-      </section>
+      </details>
 
       <p className="muted small footer-note">
         <ShieldIcon width={14} height={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />

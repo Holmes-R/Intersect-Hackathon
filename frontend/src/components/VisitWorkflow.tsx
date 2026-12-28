@@ -1374,19 +1374,23 @@ export function VisitWorkflow({
       <div className="card workflow-card">
         <div className="workflow-head">
           <div>
-            <span className="workflow-kicker">Central field workflow</span>
-            <h2 id="workflow-heading">Guided visit: confirm → consent → record → review → save</h2>
+            <span className="workflow-kicker">Record a visit</span>
+            <h2 id="workflow-heading">Your visit</h2>
           </div>
           <Pill tone="accent">7 steps</Pill>
         </div>
-        <p className="muted small">
-          Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Conversation
-          recording is optional, requires explicit consent before the microphone starts, and uses a clearly
-          labelled local demo transcription/AI provider. Live camera photos, optional location readings, AI
-          outputs and simulated shopkeeper OTP acknowledgement are separate supporting signals only; none proves
-          attendance, a sale, a payment or authenticity. Drafts are kept in this browser for refresh recovery
-          only; saving requires the local demo API (not full offline support).
-        </p>
+        <p className="muted small">Confirm the outlet, add your notes, then review and save. Recording is optional and requires consent.</p>
+        <details className="inline-details">
+          <summary>Demo limits &amp; draft storage</summary>
+          <p className="muted small">
+            Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Conversation
+            recording is optional, requires explicit consent before the microphone starts, and uses a clearly
+            labelled local demo transcription/AI provider. Live camera photos, optional location readings, AI
+            outputs and simulated shopkeeper OTP acknowledgement are separate supporting signals only; none proves
+            attendance, a sale, a payment or authenticity. Drafts are kept in this browser for refresh recovery
+            only; saving requires the local demo API (not full offline support).
+          </p>
+        </details>
 
         {restoredNotice && (
           <div className="workflow-restored" role="status">
