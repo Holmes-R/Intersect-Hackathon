@@ -29,6 +29,25 @@ TerritoryStatus = Literal[
     "assigned", "unmatched_town", "no_bdm_for_town", "ambiguous_territory"
 ]
 VisitSource = Literal["historical_import", "demo_app"]
+EvidenceCategory = Literal["bdm_photo", "shop_evidence"]
+ProximityStatus = Literal[
+    "within_threshold",
+    "outside_threshold",
+    "poor_accuracy",
+    "missing_outlet_coordinates",
+    "missing_location",
+]
+DuplicateStatus = Literal["none", "exact_duplicate", "similar_image"]
+AcknowledgementStatus = Literal[
+    "not_requested",
+    "pending",
+    "simulated_acknowledged",
+    "owner_acknowledged",
+    "not_acknowledged",
+    "contact_unavailable",
+    "expired",
+]
+ReviewStatus = Literal["unreviewed", "needs_review", "reviewed_ok", "reviewed_concern"]
 
 
 class BdmSummary(BaseModel):
@@ -784,10 +803,15 @@ class WorkflowVisitCreateRequest(BaseModel):
     responsible_person: Optional[str] = Field(default=None, max_length=120)
     follow_up_date: Optional[date] = None
     completed_commitment_ids: list[int] = Field(default_factory=list, max_length=50)
+    evidence_ids: list[int] = Field(default_factory=list, max_length=10)
+    otp_challenge_ref: Optional[str] = Field(default=None, max_length=80)
+    missing_photo_reason: Optional[str] = Field(default=None, max_length=300)
+    missing_location_reason: Optional[str] = Field(default=None, max_length=300)
 
     @field_validator(
         "outlet_code", "client_request_id", "outcome_note", "blocker",
         "collection_note", "agreed_action", "responsible_person",
+        "otp_challenge_ref", "missing_photo_reason", "missing_location_reason",
     )
     @classmethod
     def _clean_text(cls, value: Optional[str]) -> Optional[str]:
@@ -852,11 +876,185 @@ class WorkflowVisitCreateRequest(BaseModel):
         return self
 
 
+class CaptureSessionRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+    client_request_id: str = Field(min_length=8, max_length=100)
+
+    @field_validator("outlet_code", "client_request_id")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
+class CaptureSessionResponse(BaseModel):
+    session_id: int
+    session_token: str
+    outlet_code: str
+    client_request_id: str
+    expires_at: str
+    limitation: str
+
+
+class EvidenceDuplicateMatch(BaseModel):
+    evidence_id: int
+    evidence_ref: str
+    relation: Literal["exact", "similar"]
+    similarity_hamming: Optional[int] = None
+    same_visit: bool
+    outlet_code: str
+    bdm_code: str
+    visit_ref: Optional[str] = None
+
+
+class VisitEvidenceItem(BaseModel):
+    id: int
+    evidence_ref: str
+    visit_id: Optional[int] = None
+    client_request_id: str
+    category: EvidenceCategory
+    category_label: str
+    outlet_code: str
+    bdm_code: str
+    captured_at_client: str
+    received_at_server: str
+    mime_type: str
+    size_bytes: int
+    width: Optional[int] = None
+    height: Optional[int] = None
+    sha256: str
+    phash: Optional[str] = None
+    duplicate_status: DuplicateStatus
+    duplicate_of_evidence_ref: Optional[str] = None
+    duplicate_similarity_hamming: Optional[int] = None
+    duplicate_matches: list[EvidenceDuplicateMatch] = Field(default_factory=list)
+    location_status: LocationStatus
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    accuracy_m: Optional[float] = None
+    location_captured_at: Optional[str] = None
+    outlet_has_coordinates: bool
+    distance_m: Optional[float] = None
+    proximity_status: ProximityStatus
+    proximity_threshold_m: int
+    proximity_note: str
+    review_flag: bool
+    image_endpoint: str
+    limitation: str
+
+
+class EvidenceUploadResponse(BaseModel):
+    evidence: VisitEvidenceItem
+    idempotent_replay: bool
+    message: str
+
+
+class AcknowledgementSummaryRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+    client_request_id: str = Field(min_length=8, max_length=100)
+    outcome: WorkflowOutcome
+    outcome_note: Optional[str] = Field(default=None, max_length=1000)
+    blocker: Optional[str] = Field(default=None, max_length=300)
+    order_interest: Optional[
+        Literal["interested", "needs_follow_up", "not_interested", "not_discussed"]
+    ] = None
+    collection_discussion: Optional[
+        Literal["not_discussed", "discussed_no_commitment", "discussed_follow_up_needed"]
+    ] = None
+    collection_note: Optional[str] = Field(default=None, max_length=500)
+    agreed_action: Optional[str] = Field(default=None, max_length=300)
+    responsible_person: Optional[str] = Field(default=None, max_length=120)
+    follow_up_date: Optional[date] = None
+
+    @field_validator(
+        "outlet_code", "client_request_id", "outcome_note", "blocker",
+        "collection_note", "agreed_action", "responsible_person",
+    )
+    @classmethod
+    def _clean_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_summary(self) -> "AcknowledgementSummaryRequest":
+        if self.outcome != "conversation_completed":
+            raise ValueError(
+                "Owner OTP acknowledgement is only prepared for a completed conversation; "
+                "unsuccessful visits can be saved without OTP."
+            )
+        missing: list[str] = []
+        for field_name in (
+            "outcome_note", "blocker", "order_interest", "collection_discussion",
+            "agreed_action", "responsible_person", "follow_up_date",
+        ):
+            if getattr(self, field_name) is None:
+                missing.append(field_name)
+        if missing:
+            raise ValueError(
+                "conversation_completed summary requires: " + ", ".join(missing)
+            )
+        return self
+
+
+class OtpPrepareRequest(AcknowledgementSummaryRequest):
+    resend: bool = False
+
+
+class OtpVerifyRequest(AcknowledgementSummaryRequest):
+    challenge_ref: str = Field(min_length=4, max_length=80)
+    otp: str = Field(pattern=r"^\d{4}$")
+
+
+class OtpActionResponse(BaseModel):
+    challenge_ref: Optional[str] = None
+    status: str
+    verified: bool = False
+    label: str
+    message: str
+    summary_text: str
+    contact_phone_masked: Optional[str] = None
+    contact_status: str
+    expires_at: Optional[str] = None
+    resend_available_at: Optional[str] = None
+    attempts_remaining: Optional[int] = None
+    provider: str = "simulated"
+    simulated: bool = True
+    provider_label: str = (
+        "Local simulated OTP provider — no real SMS/WhatsApp was sent"
+    )
+
+
+class SimulatedDeliveryItem(BaseModel):
+    id: int
+    challenge_ref: str
+    outlet_code: str
+    outlet_display_name: str
+    owner_name: str
+    contact_phone_masked: Optional[str] = None
+    summary_text: str
+    otp_code: str
+    created_at: str
+    expires_at: Optional[str] = None
+    challenge_status: str
+    provider_label: str = (
+        "SIMULATED shopkeeper device — local demo only; no real message was sent"
+    )
+
+
+class SimulatedInboxResponse(BaseModel):
+    notice: str
+    deliveries: list[SimulatedDeliveryItem]
+
+
 class EvidenceSignal(BaseModel):
     signal: Literal[
         "outlet_qr",
         "manual_confirmation",
         "browser_location",
+        "photo_evidence",
+        "browser_proximity",
+        "owner_acknowledgement",
         "self_reported_record",
     ]
     label: str
@@ -893,6 +1091,16 @@ class WorkflowVisitSummary(BaseModel):
     evidence: list[EvidenceSignal]
     limitations: list[str]
     saved_message: str
+    acknowledgement_status: AcknowledgementStatus = "not_requested"
+    acknowledgement_label: str = "Not requested"
+    acknowledgement_note: Optional[str] = None
+    acknowledgement_ref: Optional[str] = None
+    photos: list[VisitEvidenceItem] = Field(default_factory=list)
+    review_status: ReviewStatus = "unreviewed"
+    review_status_label: str = "Not reviewed"
+    review_note: Optional[str] = None
+    missing_photo_reason: Optional[str] = None
+    missing_location_reason: Optional[str] = None
 
 
 class WorkflowVisitResponse(BaseModel):
@@ -911,8 +1119,18 @@ class WorkflowVisitResponse(BaseModel):
 class ManagerAppliedFilters(BaseModel):
     bdm_code: Optional[str] = None
     territory: Optional[str] = None
+    outlet_code: Optional[str] = None
     date_from: Optional[str] = None
     date_to: Optional[str] = None
+    outcome: Optional[WorkflowOutcome] = None
+    acknowledgement_status: Optional[AcknowledgementStatus] = None
+    review_status: Optional[ReviewStatus] = None
+
+
+class ManagerOutletOption(BaseModel):
+    outlet_code: str
+    display_name: str
+    town: Optional[str] = None
 
 
 class ManagerOutcomeCount(BaseModel):
@@ -946,10 +1164,49 @@ class ManagerVisitItem(BaseModel):
     follow_up_date: Optional[str] = None
     evidence: list[EvidenceSignal]
     follow_ups: list[CommitmentItem] = Field(default_factory=list)
+    photo_count: int = 0
+    has_photo_evidence: bool = False
+    has_location_evidence: bool = False
+    acknowledgement_status: AcknowledgementStatus = "not_requested"
+    acknowledgement_label: str = "Not requested"
+    acknowledgement_note: Optional[str] = None
+    duplicate_photo_warning: bool = False
+    location_discrepancy: bool = False
+    requires_review: bool = False
+    review_status: ReviewStatus = "unreviewed"
+    review_status_label: str = "Not reviewed"
+    review_note: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    photos: list[VisitEvidenceItem] = Field(default_factory=list)
+    missing_photo_reason: Optional[str] = None
+    missing_location_reason: Optional[str] = None
     source_label: str = (
         "Structured visit recorded in this demo app; self-reported and not verified attendance"
     )
     record_type: Literal["structured_demo_visit"] = "structured_demo_visit"
+
+
+class ManagerReviewUpdateRequest(BaseModel):
+    review_status: Literal["reviewed_ok", "reviewed_concern"]
+    review_note: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("review_note")
+    @classmethod
+    def _clean_note(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 3:
+            raise ValueError("review_note must contain at least 3 characters")
+        return cleaned
+
+
+class ManagerReviewResponse(BaseModel):
+    visit_id: int
+    visit_ref: str
+    review_status: ReviewStatus
+    review_status_label: str
+    review_note: str
+    reviewed_at: str
+    message: str
 
 
 class ManagerAttentionOutlet(BaseModel):
@@ -988,3 +1245,12 @@ class ManagerSummaryResponse(BaseModel):
     open_commitments: list[CommitmentItem] = Field(default_factory=list)
     overdue_commitments: list[CommitmentItem] = Field(default_factory=list)
     outlets_needing_attention: list[ManagerAttentionOutlet] = Field(default_factory=list)
+    outlet_options: list[ManagerOutletOption] = Field(default_factory=list)
+    structured_visits_with_photo: int = 0
+    structured_visits_with_location: int = 0
+    structured_visits_simulated_acknowledged: int = 0
+    structured_visits_owner_acknowledged: int = 0
+    structured_visits_pending_acknowledgement: int = 0
+    structured_visits_duplicate_photo_warning: int = 0
+    structured_visits_location_discrepancy: int = 0
+    structured_visits_requiring_review: int = 0

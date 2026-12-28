@@ -2,20 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api";
 import type {
+  AcknowledgementSummaryRequest,
   BdmSummary,
   CollectionDiscussion,
+  EvidenceCategory,
   LocationEvidence,
   LocationStatus,
   OrderInterest,
+  OtpActionResponse,
   OutletBriefResponse,
   QrSource,
+  VisitEvidenceItem,
   WorkflowOutcome,
   WorkflowStep,
   WorkflowVisitCreateRequest,
   WorkflowVisitResponse,
 } from "../types";
-import { formatShortDate } from "../utils";
+import { formatShortDate, formatTimestamp } from "../utils";
 import { AlertIcon, ShieldIcon } from "./Icons";
+import { EvidencePhotoCards } from "./EvidencePhotos";
 import { InlineNotice, Pill } from "./States";
 
 interface WorkflowDraft {
@@ -40,6 +45,39 @@ interface WorkflowDraft {
   manual_reason: string;
   location_status: LocationStatus;
   location: LocationEvidence | null;
+  photos: VisitEvidenceItem[];
+  missing_photo_reason: string;
+  missing_location_reason: string;
+  otp_challenge_ref: string;
+  otp_status: string;
+  otp_label: string;
+  otp_message: string;
+  otp_expires_at: string;
+  otp_resend_available_at: string;
+  otp_attempts_remaining: number | null;
+  otp_contact_masked: string;
+  otp_contact_status: string;
+  otp_verified: boolean;
+  otp_summary_key: string;
+}
+
+interface PhotoLocationReading {
+  status: LocationStatus;
+  latitude?: number;
+  longitude?: number;
+  accuracy_m?: number;
+  captured_at?: string;
+}
+
+interface PendingCapture {
+  client_capture_id: string;
+  blob: Blob;
+  dataUrl: string;
+  category: EvidenceCategory;
+  captured_at_client: string;
+  location: PhotoLocationReading;
+  uploading: boolean;
+  upload_error: string | null;
 }
 
 interface DetectedBarcode {
@@ -87,6 +125,53 @@ function makeInitialDraft(outletCode: string, suggestedDate: string): WorkflowDr
     manual_reason: "",
     location_status: "not_requested",
     location: null,
+    photos: [],
+    missing_photo_reason: "",
+    missing_location_reason: "",
+    otp_challenge_ref: "",
+    otp_status: "",
+    otp_label: "",
+    otp_message: "",
+    otp_expires_at: "",
+    otp_resend_available_at: "",
+    otp_attempts_remaining: null,
+    otp_contact_masked: "",
+    otp_contact_status: "",
+    otp_verified: false,
+    otp_summary_key: "",
+  };
+}
+
+function currentSummaryKey(draft: WorkflowDraft): string {
+  return JSON.stringify({
+    outcome: draft.outcome,
+    outcome_note: draft.outcome_note.trim(),
+    blocker: draft.blocker.trim(),
+    order_interest: draft.order_interest,
+    collection_discussion: draft.collection_discussion,
+    collection_note: draft.collection_note.trim(),
+    agreed_action: draft.agreed_action.trim(),
+    responsible_person: draft.responsible_person.trim(),
+    follow_up_date: draft.follow_up_date,
+  });
+}
+
+function summaryRequestFromDraft(
+  draft: WorkflowDraft,
+  outletCode: string,
+): AcknowledgementSummaryRequest {
+  return {
+    outlet_code: outletCode,
+    client_request_id: draft.client_request_id,
+    outcome: "conversation_completed",
+    outcome_note: draft.outcome_note.trim() || null,
+    blocker: draft.blocker.trim() || null,
+    order_interest: (draft.order_interest || null) as OrderInterest | null,
+    collection_discussion: (draft.collection_discussion || null) as CollectionDiscussion | null,
+    collection_note: draft.collection_note.trim() || null,
+    agreed_action: draft.agreed_action.trim() || null,
+    responsible_person: draft.responsible_person.trim() || null,
+    follow_up_date: draft.follow_up_date || null,
   };
 }
 
@@ -105,6 +190,8 @@ function loadDraft(storageKey: string, outletCode: string, suggestedDate: string
         ? parsed.client_request_id
         : base.client_request_id;
     if (!Array.isArray(restored.completed_commitment_ids)) restored.completed_commitment_ids = [];
+    if (!Array.isArray(restored.photos)) restored.photos = [];
+    if (typeof restored.otp_verified !== "boolean") restored.otp_verified = false;
     if (!["confirm", "conversation", "follow_up"].includes(restored.step)) restored.step = "confirm";
     return restored;
   } catch {
@@ -130,6 +217,49 @@ function evidenceForDraft(draft: WorkflowDraft): Array<{ label: string; detail: 
       label: "Outlet confirmed manually by BDM",
       detail: `${draft.manual_reason.trim()} — self-reported, not independent verification.`,
       tone: "warn",
+    });
+  }
+  if (draft.photos.length > 0) {
+    const flagged = draft.photos.filter(
+      (photo) => photo.duplicate_status !== "none" || photo.proximity_status === "outside_threshold",
+    );
+    rows.push({
+      label:
+        flagged.length > 0
+          ? "Photo evidence available — review flag present"
+          : "Photo evidence available",
+      detail: `${draft.photos.length} live-camera photo(s) attached: ${draft.photos
+        .map((photo) => `${photo.evidence_ref} (${photo.category === "bdm_photo" ? "BDM signage photo" : "Shop evidence"})`)
+        .join(", ")}. ${
+        flagged.length > 0
+          ? "Duplicate or location review flags are for manager review, not proof of fraud."
+          : "Server hashing found no duplicate/similar match so far."
+      }`,
+      tone: flagged.length > 0 ? "warn" : "good",
+    });
+    for (const photo of draft.photos) {
+      rows.push({
+        label: `Photo ${photo.evidence_ref} · ${photo.category === "bdm_photo" ? "BDM photo with outlet signage" : "Shop evidence"}`,
+        detail: `Client capture ${formatTimestamp(photo.captured_at_client)} · server receipt ${formatTimestamp(
+          photo.received_at_server,
+        )} · ${
+          photo.location_status === "captured"
+            ? `${photo.latitude?.toFixed(5)}, ${photo.longitude?.toFixed(5)} (±${photo.accuracy_m?.toFixed(0)} m); approx proximity ${photo.proximity_status.replaceAll("_", " ")}${photo.distance_m !== null ? ` (${photo.distance_m.toFixed(1)} m)` : ""}`
+            : `location ${photo.location_status.replaceAll("_", " ")}`
+        } · duplicate ${photo.duplicate_status.replaceAll("_", " ")}`,
+        tone:
+          photo.duplicate_status !== "none" || photo.proximity_status === "outside_threshold"
+            ? "warn"
+            : "info",
+      });
+    }
+  } else {
+    rows.push({
+      label: "No photo evidence attached yet",
+      detail: draft.missing_photo_reason.trim()
+        ? `No live-camera photo attached. Reason recorded: ${draft.missing_photo_reason.trim()}`
+        : "Photos are optional. Use live camera capture only; record a reason below if no photo is attached.",
+      tone: "neutral",
     });
   }
   switch (draft.location_status) {
@@ -201,10 +331,29 @@ export function VisitWorkflow({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedResponse, setSavedResponse] = useState<WorkflowVisitResponse | null>(null);
 
+  const [photoCategory, setPhotoCategory] = useState<EvidenceCategory>("bdm_photo");
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [evidenceCameraActive, setEvidenceCameraActive] = useState(false);
+  const [evidenceCameraBusy, setEvidenceCameraBusy] = useState(false);
+  const [evidenceCameraError, setEvidenceCameraError] = useState<string | null>(null);
+  const [pendingCapture, setPendingCapture] = useState<PendingCapture | null>(null);
+  const [photoMessage, setPhotoMessage] = useState<string | null>(null);
+  const [otpInput, setOtpInput] = useState("");
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
   const savingRef = useRef(false);
+  const evidenceVideoRef = useRef<HTMLVideoElement | null>(null);
+  const evidenceStreamRef = useRef<MediaStream | null>(null);
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const captureSessionRef = useRef<{ token: string; expiresAt: number } | null>(null);
+  const pendingCaptureRef = useRef<PendingCapture | null>(null);
+
+  pendingCaptureRef.current = pendingCapture;
 
   const updateDraft = useCallback((patch: Partial<WorkflowDraft>) => {
     setTouched(true);
@@ -236,6 +385,263 @@ export function VisitWorkflow({
   }, []);
 
   useEffect(() => stopCamera, [stopCamera]);
+
+  const stopEvidenceCamera = useCallback(() => {
+    if (evidenceStreamRef.current) {
+      evidenceStreamRef.current.getTracks().forEach((track) => track.stop());
+      evidenceStreamRef.current = null;
+    }
+    if (evidenceVideoRef.current) {
+      evidenceVideoRef.current.srcObject = null;
+    }
+    setEvidenceCameraActive(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopEvidenceCamera();
+      const pending = pendingCaptureRef.current;
+      if (pending) URL.revokeObjectURL(pending.dataUrl);
+    };
+  }, [stopEvidenceCamera]);
+
+  // After Retake, the live <video> element mounts on the next render. Attach the
+  // already-started stream once the preview element is available.
+  useEffect(() => {
+    const video = evidenceVideoRef.current;
+    const stream = evidenceStreamRef.current;
+    if (!evidenceCameraActive || pendingCapture || !video || !stream) return;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+      void video.play().catch(() => undefined);
+    }
+  }, [evidenceCameraActive, pendingCapture]);
+
+  useEffect(() => {
+    if (!draft.otp_resend_available_at) return;
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [draft.otp_resend_available_at]);
+
+  const newClientCaptureId = useCallback(() => {
+    const random =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    return `cap-${random}`;
+  }, []);
+
+  const discardPendingCapture = useCallback(() => {
+    setPendingCapture((current) => {
+      if (current) URL.revokeObjectURL(current.dataUrl);
+      return null;
+    });
+  }, []);
+
+  const startEvidenceCamera = useCallback(
+    async (modeOverride?: "environment" | "user") => {
+      const mode = modeOverride ?? facingMode;
+      setEvidenceCameraError(null);
+      setPhotoMessage(null);
+      if (
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== "function"
+      ) {
+        setEvidenceCameraError(
+          "Live camera capture is not available in this browser or context (it needs HTTPS or localhost with camera permission). You can continue and save without a photo and record a reason below.",
+        );
+        return;
+      }
+      setEvidenceCameraBusy(true);
+      stopEvidenceCamera();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video:
+            mode === "user"
+              ? { facingMode: "user" }
+              : { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        evidenceStreamRef.current = stream;
+        setEvidenceCameraActive(true);
+        const video = evidenceVideoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          await video.play().catch(() => undefined);
+        }
+      } catch (error) {
+        const name = (error as { name?: string }).name;
+        setEvidenceCameraError(
+          name === "NotAllowedError" || name === "PermissionDeniedError"
+            ? "Camera permission was denied or blocked. You can still record the visit without a photo and note the reason below."
+            : name === "NotFoundError" || name === "DevicesNotFoundError"
+              ? "No usable camera was found on this device. You can still record the visit without a photo and note the reason below."
+              : "Live camera could not start in this browser or device. You can still record the visit without a photo and note the reason below.",
+        );
+        stopEvidenceCamera();
+      } finally {
+        setEvidenceCameraBusy(false);
+      }
+    },
+    [facingMode, stopEvidenceCamera],
+  );
+
+  const switchFacingMode = useCallback(
+    (mode: "environment" | "user") => {
+      setFacingMode(mode);
+      if (evidenceCameraActive) {
+        void startEvidenceCamera(mode);
+      }
+    },
+    [evidenceCameraActive, startEvidenceCamera],
+  );
+
+  const readLocationForCapture = useCallback((): Promise<PhotoLocationReading> => {
+    return new Promise((resolve) => {
+      if (!("geolocation" in navigator)) {
+        resolve({ status: "unavailable" });
+        return;
+      }
+      let settled = false;
+      const finish = (reading: PhotoLocationReading) => {
+        if (settled) return;
+        settled = true;
+        resolve(reading);
+      };
+      const timer = window.setTimeout(() => finish({ status: "unavailable" }), 7000);
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          window.clearTimeout(timer);
+          finish({
+            status: "captured",
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy_m: position.coords.accuracy,
+            captured_at: new Date(position.timestamp || Date.now()).toISOString(),
+          });
+        },
+        (error) => {
+          window.clearTimeout(timer);
+          finish({
+            status: error.code === error.PERMISSION_DENIED ? "denied" : "unavailable",
+          });
+        },
+        { enableHighAccuracy: true, timeout: 6500, maximumAge: 0 },
+      );
+    });
+  }, []);
+
+  const captureLivePhoto = useCallback(async () => {
+    setEvidenceCameraError(null);
+    setPhotoMessage(null);
+    const video = evidenceVideoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      setEvidenceCameraError("Camera preview is not ready yet. Wait for the live preview and try again.");
+      return;
+    }
+    const maxEdge = 1280;
+    const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    const canvas = captureCanvasRef.current ?? document.createElement("canvas");
+    captureCanvasRef.current = canvas;
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setEvidenceCameraError("Could not capture the camera frame in this browser.");
+      return;
+    }
+    context.drawImage(video, 0, 0, width, height);
+    const capturedAtClient = new Date().toISOString();
+    const blobPromise = new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88),
+    );
+    const locationPromise = readLocationForCapture();
+    setEvidenceCameraBusy(true);
+    try {
+      const [blob, location] = await Promise.all([blobPromise, locationPromise]);
+      if (!blob) {
+        setEvidenceCameraError("Could not encode the captured frame. Please try again.");
+        return;
+      }
+      stopEvidenceCamera();
+      const dataUrl = URL.createObjectURL(blob);
+      setPendingCapture((current) => {
+        if (current) URL.revokeObjectURL(current.dataUrl);
+        return {
+          client_capture_id: newClientCaptureId(),
+          blob,
+          dataUrl,
+          category: photoCategory,
+          captured_at_client: capturedAtClient,
+          location,
+          uploading: false,
+          upload_error: null,
+        };
+      });
+    } catch {
+      setEvidenceCameraError("Could not capture the photo. Please try again or continue without a photo.");
+    } finally {
+      setEvidenceCameraBusy(false);
+    }
+  }, [newClientCaptureId, photoCategory, readLocationForCapture, stopEvidenceCamera]);
+
+  const retakeLivePhoto = useCallback(() => {
+    discardPendingCapture();
+    void startEvidenceCamera(facingMode);
+  }, [discardPendingCapture, facingMode, startEvidenceCamera]);
+
+  const getCaptureToken = useCallback(async () => {
+    const cached = captureSessionRef.current;
+    if (cached && cached.expiresAt > Date.now() + 5000) return cached.token;
+    const session = await api.createCaptureSession({
+      outlet_code: outlet.outlet_code,
+      client_request_id: draft.client_request_id,
+    });
+    captureSessionRef.current = {
+      token: session.session_token,
+      expiresAt: new Date(session.expires_at).getTime(),
+    };
+    return session.session_token;
+  }, [draft.client_request_id, outlet.outlet_code]);
+
+  const attachPendingPhoto = useCallback(async () => {
+    const pending = pendingCaptureRef.current;
+    if (!pending || pending.uploading) return;
+    setEvidenceCameraError(null);
+    setPendingCapture({ ...pending, uploading: true, upload_error: null });
+    try {
+      const token = await getCaptureToken();
+      const form = new FormData();
+      form.append("capture_token", token);
+      form.append("client_capture_id", pending.client_capture_id);
+      form.append("category", pending.category);
+      form.append("captured_at", pending.captured_at_client);
+      form.append("location_status", pending.location.status);
+      if (pending.location.status === "captured") {
+        form.append("latitude", String(pending.location.latitude));
+        form.append("longitude", String(pending.location.longitude));
+        form.append("accuracy_m", String(pending.location.accuracy_m));
+        form.append("location_captured_at", pending.location.captured_at ?? "");
+      }
+      form.append("file", pending.blob, "live-capture.jpg");
+      const response = await api.uploadEvidence(form);
+      const evidence = response.evidence;
+      updateDraft({ photos: [...draft.photos, evidence] });
+      setPhotoMessage(response.message);
+      discardPendingCapture();
+    } catch (error) {
+      captureSessionRef.current = null;
+      const message =
+        error instanceof ApiError
+          ? error.detail
+          : "Could not upload this photo. It is still on this screen; retry when the API is available, or remove it and continue without a photo.";
+      setPendingCapture((current) =>
+        current ? { ...current, uploading: false, upload_error: message } : current,
+      );
+    }
+  }, [discardPendingCapture, draft.photos, getCaptureToken, updateDraft]);
 
   const validateQr = useCallback(
     async (payload: string, source: QrSource) => {
@@ -360,6 +766,87 @@ export function VisitWorkflow({
     );
   }, [updateDraft]);
 
+  const applyOtpResponse = useCallback(
+    (response: OtpActionResponse, summaryKey: string) => {
+      updateDraft({
+        otp_challenge_ref: response.challenge_ref ?? draft.otp_challenge_ref,
+        otp_status: response.status,
+        otp_label: response.label,
+        otp_message: response.message,
+        otp_expires_at: response.expires_at ?? "",
+        otp_resend_available_at: response.resend_available_at ?? "",
+        otp_attempts_remaining: response.attempts_remaining ?? null,
+        otp_contact_masked: response.contact_phone_masked ?? "",
+        otp_contact_status: response.contact_status,
+        otp_verified: response.verified,
+        otp_summary_key: summaryKey,
+      });
+    },
+    [draft.otp_challenge_ref, updateDraft],
+  );
+
+  const requestOtp = useCallback(
+    async (resend: boolean) => {
+      if (!draft.outcome || draft.outcome !== "conversation_completed") return;
+      setOtpBusy(true);
+      setOtpError(null);
+      setStepError(null);
+      const key = currentSummaryKey(draft);
+      try {
+        const response = await api.prepareOtp({
+          ...summaryRequestFromDraft(draft, outlet.outlet_code),
+          resend,
+        });
+        applyOtpResponse(response, key);
+        if (response.verified) setOtpInput("");
+      } catch (error) {
+        setOtpError(
+          error instanceof ApiError
+            ? error.detail
+            : "Could not request an OTP. Check the API connection and try again; you can still save without acknowledgement.",
+        );
+      } finally {
+        setOtpBusy(false);
+      }
+    },
+    [applyOtpResponse, draft, outlet.outlet_code],
+  );
+
+  const verifyOtpCode = useCallback(async () => {
+    const ref = draft.otp_challenge_ref;
+    if (!ref) {
+      setOtpError("Request a shopkeeper OTP first.");
+      return;
+    }
+    if (!/^\d{4}$/.test(otpInput.trim())) {
+      setOtpError("Enter the 4-digit code shown in the separate simulated shopkeeper interface.");
+      return;
+    }
+    setOtpBusy(true);
+    setOtpError(null);
+    setStepError(null);
+    const key = currentSummaryKey(draft);
+    try {
+      const response = await api.verifyOtp({
+        ...summaryRequestFromDraft(draft, outlet.outlet_code),
+        challenge_ref: ref,
+        otp: otpInput.trim(),
+      });
+      applyOtpResponse(response, key);
+      if (response.verified) {
+        setOtpInput("");
+      }
+    } catch (error) {
+      setOtpError(
+        error instanceof ApiError
+          ? error.detail
+          : "Could not verify the OTP. Check the API connection and try again; you can still save without acknowledgement.",
+      );
+    } finally {
+      setOtpBusy(false);
+    }
+  }, [applyOtpResponse, draft, otpInput, outlet.outlet_code]);
+
   const confirmManual = useCallback(() => {
     updateDraft({
       confirmation_method: "manual",
@@ -411,6 +898,9 @@ export function VisitWorkflow({
       // ignore storage failures
     }
     stopCamera();
+    stopEvidenceCamera();
+    discardPendingCapture();
+    captureSessionRef.current = null;
     setDraft(makeInitialDraft(outlet.outlet_code, suggestedDate));
     setTouched(false);
     setRestoredNotice(false);
@@ -420,7 +910,18 @@ export function VisitWorkflow({
     setSaveError(null);
     setCameraMessage(null);
     setQrInput("");
-  }, [outlet.outlet_code, stopCamera, storageKey, suggestedDate]);
+    setEvidenceCameraError(null);
+    setPhotoMessage(null);
+    setOtpInput("");
+    setOtpError(null);
+  }, [
+    discardPendingCapture,
+    outlet.outlet_code,
+    stopCamera,
+    stopEvidenceCamera,
+    storageKey,
+    suggestedDate,
+  ]);
 
   const confirmationReady = useMemo(() => {
     if (draft.confirmation_method === "qr") {
@@ -454,6 +955,7 @@ export function VisitWorkflow({
       setStepError("Confirm this outlet first using its QR label or manual confirmation with a reason.");
       return;
     }
+    stopEvidenceCamera();
     updateDraft({ step: "conversation" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -551,6 +1053,15 @@ export function VisitWorkflow({
       location: draft.location_status === "captured" ? draft.location : null,
       outcome_note: draft.outcome_note.trim() || null,
       completed_commitment_ids: draft.completed_commitment_ids,
+      evidence_ids: draft.photos.map((photo) => photo.id),
+      otp_challenge_ref:
+        isCompleted &&
+        draft.otp_challenge_ref &&
+        draft.otp_summary_key === currentSummaryKey(draft)
+          ? draft.otp_challenge_ref
+          : null,
+      missing_photo_reason: draft.missing_photo_reason.trim() || null,
+      missing_location_reason: draft.missing_location_reason.trim() || null,
       ...(isCompleted
         ? {
             blocker: draft.blocker.trim(),
@@ -571,11 +1082,19 @@ export function VisitWorkflow({
         // ignore storage failures
       }
       stopCamera();
+      stopEvidenceCamera();
+      discardPendingCapture();
+      captureSessionRef.current = null;
       setSavedResponse(response);
       setTouched(false);
       setRestoredNotice(false);
       setSaveError(null);
       setStepError(null);
+      setPendingCapture(null);
+      setEvidenceCameraError(null);
+      setPhotoMessage(null);
+      setOtpInput("");
+      setOtpError(null);
       setDraft(makeInitialDraft(outlet.outlet_code, suggestedDate));
       onSaved();
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -604,6 +1123,12 @@ export function VisitWorkflow({
     setQrMessage(null);
     setCameraMessage(null);
     setQrInput("");
+    setEvidenceCameraError(null);
+    setPhotoMessage(null);
+    setPendingCapture(null);
+    setOtpInput("");
+    setOtpError(null);
+    captureSessionRef.current = null;
   }
 
   if (savedResponse) {
@@ -637,6 +1162,22 @@ export function VisitWorkflow({
             <div>
               <dt>Outcome</dt>
               <dd>{summary.outcome_label}</dd>
+            </div>
+            <div>
+              <dt>Shopkeeper acknowledgement</dt>
+              <dd>
+                {summary.acknowledgement_label}
+                {summary.acknowledgement_ref ? ` · ${summary.acknowledgement_ref}` : ""}
+                {summary.acknowledgement_note ? ` — ${summary.acknowledgement_note}` : ""}
+                <span className="workflow-field-note">
+                  {" "}
+                  Independent signal only; simulated provider is not a real independent owner acknowledgement.
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>Manager review status</dt>
+              <dd>{summary.review_status_label}</dd>
             </div>
             <div>
               <dt>Blocker</dt>
@@ -681,7 +1222,31 @@ export function VisitWorkflow({
                 <dd>{summary.outcome_note}</dd>
               </div>
             )}
+            {summary.missing_photo_reason && (
+              <div className="workflow-summary-wide">
+                <dt>Missing photo reason</dt>
+                <dd>{summary.missing_photo_reason}</dd>
+              </div>
+            )}
+            {summary.missing_location_reason && (
+              <div className="workflow-summary-wide">
+                <dt>Missing location reason</dt>
+                <dd>{summary.missing_location_reason}</dd>
+              </div>
+            )}
           </dl>
+
+          {summary.photos.length > 0 && (
+            <EvidencePhotoCards photos={summary.photos} heading="Attached camera photo evidence" />
+          )}
+          {summary.photos.length === 0 && (
+            <p className="muted small">
+              No camera photo was attached to this visit.{" "}
+              {summary.missing_photo_reason
+                ? `Recorded reason: ${summary.missing_photo_reason}`
+                : "The visit can still be recorded; absence is shown separately."}
+            </p>
+          )}
 
           <h3 className="workflow-subhead">Captured evidence &amp; limitations</h3>
           <ul className="evidence-list">
@@ -724,6 +1289,24 @@ export function VisitWorkflow({
   }
 
   const evidencePreview = evidenceForDraft(draft);
+  const summaryKeyNow = currentSummaryKey(draft);
+  const otpStale = Boolean(
+    draft.otp_challenge_ref && draft.otp_summary_key && draft.otp_summary_key !== summaryKeyNow,
+  );
+  const otpVerifiedCurrent = Boolean(draft.otp_verified && !otpStale);
+  const otpResendSeconds = draft.otp_resend_available_at
+    ? Math.max(
+        0,
+        Math.ceil((new Date(draft.otp_resend_available_at).getTime() - nowTick) / 1000),
+      )
+    : 0;
+  const otpNeedsFreshRequest = Boolean(
+    !draft.otp_challenge_ref ||
+      otpStale ||
+      ["expired", "invalidated", "locked", "contact_unavailable", "not_acknowledged", "already_used"].includes(
+        draft.otp_status,
+      ),
+  );
 
   return (
     <section className="section" aria-labelledby="workflow-heading" id="visit-workflow">
@@ -731,14 +1314,15 @@ export function VisitWorkflow({
         <div className="workflow-head">
           <div>
             <span className="workflow-kicker">Central field workflow</span>
-            <h2 id="workflow-heading">Guided visit: confirm → conversation → follow-up</h2>
+            <h2 id="workflow-heading">Guided visit: confirm → conversation → action</h2>
           </div>
           <Pill tone="accent">3 steps</Pill>
         </div>
         <p className="muted small">
-          Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Drafts
-          are kept in this browser for refresh recovery only; saving requires the local demo API (not full
-          offline support).
+          Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Live
+          camera photos, optional location readings and simulated shopkeeper OTP acknowledgement are separate
+          supporting signals only; none proves attendance or a conversation. Drafts are kept in this browser
+          for refresh recovery only; saving requires the local demo API (not full offline support).
         </p>
 
         {restoredNotice && (
@@ -758,7 +1342,7 @@ export function VisitWorkflow({
             [
               ["confirm", "1", "Confirm outlet"],
               ["conversation", "2", "Record conversation"],
-              ["follow_up", "3", "Action & follow-up"],
+              ["follow_up", "3", "Action & acknowledgement"],
             ] as [WorkflowStep, string, string][]
           ).map(([key, number, label]) => (
             <li
@@ -975,15 +1559,218 @@ export function VisitWorkflow({
               </div>
             )}
 
+            <div className="workflow-subcard evidence-capture-card">
+              <div className="workflow-subcard-head">
+                <strong>Live camera photo evidence (optional)</strong>
+                <Pill tone={draft.photos.length > 0 ? "good" : "neutral"}>
+                  {draft.photos.length} attached
+                </Pill>
+              </div>
+              <p className="muted small">
+                Use the live browser camera for either category below. There is no gallery/file upload and
+                no facial or biometric recognition. Each photo gets one geolocation reading during capture
+                (if permitted), server receipt timestamps, and duplicate/proximity checks. These are
+                supporting signals and review flags only — not proof of attendance or fraud.
+              </p>
+              <div className="choice-grid" role="group" aria-label="Photo evidence category">
+                <button
+                  type="button"
+                  className={`choice-chip ${photoCategory === "bdm_photo" ? "choice-chip-active" : ""}`}
+                  aria-pressed={photoCategory === "bdm_photo"}
+                  onClick={() => setPhotoCategory("bdm_photo")}
+                  disabled={Boolean(pendingCapture)}
+                >
+                  BDM photo with visible outlet signage
+                </button>
+                <button
+                  type="button"
+                  className={`choice-chip ${photoCategory === "shop_evidence" ? "choice-chip-active" : ""}`}
+                  aria-pressed={photoCategory === "shop_evidence"}
+                  onClick={() => setPhotoCategory("shop_evidence")}
+                  disabled={Boolean(pendingCapture)}
+                >
+                  Shop evidence (shelves, displays or storefront)
+                </button>
+              </div>
+              <canvas ref={captureCanvasRef} className="hidden-canvas" aria-hidden="true" />
+
+              {pendingCapture ? (
+                <div className="capture-preview">
+                  <img
+                    className="capture-preview-image"
+                    src={pendingCapture.dataUrl}
+                    alt="Captured photo preview before attaching"
+                  />
+                  <div className="capture-preview-meta">
+                    <p className="small">
+                      <strong>Preview — not attached yet.</strong>{" "}
+                      {pendingCapture.category === "bdm_photo"
+                        ? "BDM photo with visible outlet signage"
+                        : "Shop evidence"}
+                    </p>
+                    <p className="small">
+                      Client capture time: {formatTimestamp(pendingCapture.captured_at_client)} · Server
+                      receipt time is recorded when you attach the photo.
+                    </p>
+                    <p className="small">
+                      Single location reading during capture:{" "}
+                      {pendingCapture.location.status === "captured"
+                        ? `${pendingCapture.location.latitude?.toFixed(5)}, ${pendingCapture.location.longitude?.toFixed(5)} (±${pendingCapture.location.accuracy_m?.toFixed(0)} m) at ${formatTimestamp(pendingCapture.location.captured_at ?? "")}`
+                        : pendingCapture.location.status.replaceAll("_", " ")}
+                      . Location is never required to save.
+                    </p>
+                    {pendingCapture.upload_error && (
+                      <p className="form-error" role="alert">
+                        {pendingCapture.upload_error}
+                      </p>
+                    )}
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-small"
+                        onClick={() => void attachPendingPhoto()}
+                        disabled={pendingCapture.uploading}
+                      >
+                        {pendingCapture.uploading
+                          ? "Uploading photo…"
+                          : pendingCapture.upload_error
+                            ? "Retry attach photo"
+                            : "Attach this photo"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={retakeLivePhoto}
+                        disabled={pendingCapture.uploading}
+                      >
+                        Retake
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={discardPendingCapture}
+                        disabled={pendingCapture.uploading}
+                      >
+                        Discard photo
+                      </button>
+                    </div>
+                    <p className="muted small">
+                      Retake discards this preview and restarts the live camera. The single location reading
+                      was taken only for this captured frame; nothing tracks location continuously.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="camera-box">
+                  <video
+                    ref={evidenceVideoRef}
+                    className={`camera-preview ${evidenceCameraActive ? "camera-preview-active" : ""}`}
+                    muted
+                    playsInline
+                    aria-label="Live camera preview for photo evidence"
+                  />
+                  <div className="camera-facing-row">
+                    <span className="muted small">Camera (front/rear where supported):</span>
+                    <div className="chip-row">
+                      <button
+                        type="button"
+                        className={`choice-chip choice-chip-small ${facingMode === "environment" ? "choice-chip-active" : ""}`}
+                        aria-pressed={facingMode === "environment"}
+                        onClick={() => switchFacingMode("environment")}
+                        disabled={evidenceCameraBusy}
+                      >
+                        Rear camera
+                      </button>
+                      <button
+                        type="button"
+                        className={`choice-chip choice-chip-small ${facingMode === "user" ? "choice-chip-active" : ""}`}
+                        aria-pressed={facingMode === "user"}
+                        onClick={() => switchFacingMode("user")}
+                        disabled={evidenceCameraBusy}
+                      >
+                        Front camera
+                      </button>
+                    </div>
+                  </div>
+                  {!evidenceCameraActive ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => void startEvidenceCamera()}
+                      disabled={evidenceCameraBusy}
+                    >
+                      {evidenceCameraBusy ? "Starting camera…" : "Start live camera"}
+                    </button>
+                  ) : (
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-small"
+                        onClick={() => void captureLivePhoto()}
+                        disabled={evidenceCameraBusy}
+                      >
+                        {evidenceCameraBusy ? "Capturing…" : "Capture photo"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={stopEvidenceCamera}
+                        disabled={evidenceCameraBusy}
+                      >
+                        Stop camera
+                      </button>
+                    </div>
+                  )}
+                  <p className="muted small">
+                    Live camera requires browser camera permission over HTTPS or localhost. Capturing
+                    reads one optional location fix for that frame only. If the camera is unavailable or
+                    denied, continue without a photo and record a reason below.
+                  </p>
+                </div>
+              )}
+              {evidenceCameraError && (
+                <p className="form-error" role="alert">
+                  {evidenceCameraError}
+                </p>
+              )}
+              {photoMessage && <p className="muted small" role="status">{photoMessage}</p>}
+
+              {draft.photos.length > 0 && (
+                <EvidencePhotoCards photos={draft.photos} heading="Attached camera photo evidence" />
+              )}
+
+              <div className="form-row">
+                <label className="form-label" htmlFor="workflow-missing-photo-reason">
+                  If no photo is attached, reason photo evidence is missing{" "}
+                  <span className="muted">(optional)</span>
+                </label>
+                <textarea
+                  id="workflow-missing-photo-reason"
+                  className="input textarea"
+                  rows={2}
+                  maxLength={300}
+                  placeholder="e.g. Camera permission denied; shop closed; device camera unavailable"
+                  value={draft.missing_photo_reason}
+                  onChange={(event) => updateDraft({ missing_photo_reason: event.target.value })}
+                />
+                <span className="muted small">
+                  Visits can be recorded without a photo. The absence and reason are stored separately and
+                  are not proof that no visit happened.
+                </span>
+              </div>
+            </div>
+
             <div className="workflow-subcard">
               <div className="workflow-subcard-head">
-                <strong>Browser location (optional)</strong>
+                <strong>Visit-level browser location fallback (optional)</strong>
                 <Pill tone="neutral">Single reading · no tracking</Pill>
               </div>
               <p className="muted small">
-                You may capture one browser location reading. If permission is denied or coordinates are
-                unavailable, the visit can continue. Location is a separate supporting signal, never proof
-                of a conversation or visit.
+                Each live photo already takes one location reading during capture. You may also capture
+                one optional visit-level reading for a visit without photos (for example a closed shop).
+                If permission is denied or coordinates are unavailable, the visit can continue. Location
+                is a separate supporting signal, never proof of a conversation or visit. No continuous
+                tracking is used.
               </p>
               <div className="button-row">
                 <button
@@ -1005,6 +1792,21 @@ export function VisitWorkflow({
                     Clear location
                   </button>
                 )}
+              </div>
+              <div className="form-row">
+                <label className="form-label" htmlFor="workflow-missing-location-reason">
+                  If location is missing or unavailable, reason{" "}
+                  <span className="muted">(optional)</span>
+                </label>
+                <textarea
+                  id="workflow-missing-location-reason"
+                  className="input textarea"
+                  rows={2}
+                  maxLength={300}
+                  placeholder="e.g. Location permission denied; GPS unavailable indoors"
+                  value={draft.missing_location_reason}
+                  onChange={(event) => updateDraft({ missing_location_reason: event.target.value })}
+                />
               </div>
             </div>
 
@@ -1336,6 +2138,176 @@ export function VisitWorkflow({
                   })}
                 </div>
               </fieldset>
+            )}
+
+            {isCompleted ? (
+              <div className="workflow-subcard otp-card">
+                <div className="workflow-subcard-head">
+                  <strong>Shopkeeper OTP acknowledgement (independent signal)</strong>
+                  <Pill
+                    tone={
+                      otpVerifiedCurrent
+                        ? "good"
+                        : draft.otp_status === "pending"
+                          ? "warn"
+                          : "neutral"
+                    }
+                  >
+                    {otpStale
+                      ? "Summary changed — new OTP required"
+                      : otpVerifiedCurrent
+                        ? "Simulated owner acknowledged"
+                        : draft.otp_label || "Not requested"}
+                  </Pill>
+                </div>
+                <p className="muted small">
+                  Optional acknowledgement after the conversation is recorded. It is tracked separately from
+                  conversation completion and evidence. This demo uses a local simulated OTP provider only:
+                  no real SMS/WhatsApp is sent and this is not a real independent owner acknowledgement.
+                  An OTP acknowledgement does not prove attendance or that a conversation occurred.
+                </p>
+                <p className="muted small">
+                  <strong>Provider:</strong> local simulated provider — no real phone number contacted.
+                </p>
+
+                {otpStale && (
+                  <InlineNotice tone="warn">
+                    <strong>Conversation summary changed after OTP preparation.</strong> The previous
+                    acknowledgement is no longer valid. Request a new OTP for the updated summary; you can
+                    still save the visit without acknowledgement.
+                  </InlineNotice>
+                )}
+
+                {draft.otp_challenge_ref && (
+                  <div className="otp-status-box">
+                    <p className="small">
+                      <strong>Status:</strong> {otpStale ? "Invalidated by summary change" : draft.otp_label}{" "}
+                      {draft.otp_challenge_ref ? <span className="mono">· {draft.otp_challenge_ref}</span> : null}
+                    </p>
+                    {draft.otp_message && <p className="small">{draft.otp_message}</p>}
+                    <p className="small">
+                      {draft.otp_contact_masked
+                        ? `Registered contact (masked): ${draft.otp_contact_masked}`
+                        : `Registered contact status: ${draft.otp_contact_status.replaceAll("_", " ") || "unknown"}`}
+                      {draft.otp_expires_at ? ` · OTP expires ${formatTimestamp(draft.otp_expires_at)}` : ""}
+                      {draft.otp_attempts_remaining !== null && draft.otp_status === "pending"
+                        ? ` · ${draft.otp_attempts_remaining} attempt(s) remaining`
+                        : ""}
+                    </p>
+                    {otpVerifiedCurrent && (
+                      <p className="small" role="status">
+                        <strong>Simulated owner acknowledgement recorded for this exact summary.</strong> This
+                        is not a real independent owner acknowledgement and does not prove attendance.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {otpNeedsFreshRequest && !otpBusy && (
+                  <p className="muted small">
+                    Ask the shopkeeper (or the separate simulated shopkeeper screen) to read the 4-digit code
+                    delivered for this visit summary.
+                  </p>
+                )}
+
+                <div className="button-row">
+                  {otpNeedsFreshRequest ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => void requestOtp(false)}
+                      disabled={otpBusy}
+                    >
+                      {otpBusy
+                        ? "Requesting OTP…"
+                        : otpStale
+                          ? "Request new OTP for updated summary (simulated)"
+                          : draft.otp_challenge_ref
+                            ? "Request new OTP (simulated)"
+                            : "Request shopkeeper OTP (simulated)"}
+                    </button>
+                  ) : (
+                    !otpVerifiedCurrent &&
+                    !otpStale && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => void requestOtp(true)}
+                        disabled={otpBusy || otpResendSeconds > 0}
+                      >
+                        {otpBusy
+                          ? "Requesting…"
+                          : otpResendSeconds > 0
+                            ? `Resend OTP in ${otpResendSeconds}s`
+                            : "Resend OTP (invalidates previous)"}
+                      </button>
+                    )
+                  )}
+                  <a
+                    href="/simulated-shopkeeper"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary btn-small"
+                  >
+                    Open separate simulated shopkeeper screen ↗
+                  </a>
+                </div>
+
+                {draft.otp_challenge_ref &&
+                  !otpStale &&
+                  !otpVerifiedCurrent &&
+                  draft.otp_status === "pending" && (
+                    <div className="otp-entry-row">
+                      <div className="form-row">
+                        <label className="form-label" htmlFor="workflow-otp-code">
+                          Enter 4-digit code from simulated shopkeeper screen
+                        </label>
+                        <input
+                          id="workflow-otp-code"
+                          className="input otp-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          pattern="[0-9]{4}"
+                          maxLength={4}
+                          placeholder="••••"
+                          value={otpInput}
+                          onChange={(event) =>
+                            setOtpInput(event.target.value.replace(/\D/g, "").slice(0, 4))
+                          }
+                          disabled={otpBusy}
+                        />
+                        <span className="muted small">
+                          The code is never returned to this BDM interface. It expires after 5 minutes,
+                          is single-use, and the previous code is invalidated on resend or summary change.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-small"
+                        onClick={() => void verifyOtpCode()}
+                        disabled={otpBusy || !/^\d{4}$/.test(otpInput)}
+                      >
+                        {otpBusy ? "Verifying…" : "Verify OTP"}
+                      </button>
+                    </div>
+                  )}
+
+                {otpError && (
+                  <p className="form-error" role="alert">
+                    {otpError}
+                  </p>
+                )}
+                <p className="muted small">
+                  Saving is never blocked by OTP: pending, expired, unavailable contact or unverified
+                  acknowledgement is stored as its own status. Unsuccessful visits do not request an OTP.
+                </p>
+              </div>
+            ) : (
+              <InlineNotice tone="info">
+                No conversation answers or shopkeeper OTP acknowledgement are requested for this outcome.
+                You can save the visit with optional notes, follow-up and missing-evidence reasons.
+              </InlineNotice>
             )}
 
             <div className="evidence-preview">

@@ -3734,3 +3734,189 @@ code {
     grid-column: auto;
   }
 }
+
+/* Visit verification: live camera evidence, OTP and manager review */
+.hidden-canvas {
+  display: none;
+}
+
+.evidence-capture-card .choice-grid {
+  margin-bottom: 12px;
+}
+
+.choice-chip-small {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
+.camera-facing-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.capture-preview {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--border, #d9dee8);
+  border-radius: 12px;
+  padding: 12px;
+  background: #fff;
+}
+
+.capture-preview-image {
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #0f172a;
+}
+
+.capture-preview-meta {
+  display: grid;
+  gap: 6px;
+}
+
+.evidence-photos-block {
+  margin-top: 14px;
+}
+
+.evidence-photo-grid {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.evidence-photo-card {
+  border: 1px solid var(--border, #d9dee8);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.evidence-photo-meta {
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.evidence-image {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  background: #0f172a;
+}
+
+.evidence-image-placeholder {
+  min-height: 140px;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.85rem;
+}
+
+.evidence-image-error {
+  color: #9a3412;
+  background: #fff7ed;
+}
+
+.otp-card .otp-status-box {
+  border: 1px dashed var(--border, #cbd5e1);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  background: #f8fafc;
+  display: grid;
+  gap: 6px;
+}
+
+.otp-entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-top: 10px;
+}
+
+.otp-entry-row .form-row {
+  flex: 1 1 220px;
+}
+
+.otp-input {
+  max-width: 140px;
+  font-size: 1.4rem;
+  letter-spacing: 0.35em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-demo-footnote {
+  padding: 4px 16px 84px;
+  text-align: center;
+}
+
+.page-shopkeeper {
+  display: grid;
+  gap: 16px;
+}
+
+.shopkeeper-card {
+  border-left: 4px solid #b45309;
+}
+
+.shopkeeper-summary {
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  background: #f8fafc;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.shopkeeper-code {
+  display: inline-grid;
+  gap: 4px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  margin: 8px 0;
+}
+
+.shopkeeper-code strong {
+  font-size: 2rem;
+  letter-spacing: 0.35em;
+  font-variant-numeric: tabular-nums;
+}
+
+.manager-visit-chips {
+  margin: 8px 0;
+}
+
+.manager-review-form {
+  margin-top: 16px;
+  border-top: 1px solid var(--border, #e2e8f0);
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.text-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+@media (min-width: 720px) {
+  .evidence-photo-grid {
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  }
+}

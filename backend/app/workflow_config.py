@@ -94,6 +94,10 @@ COLLECTION_DISCUSSION_LABELS = {
 GLOBAL_LIMITATIONS: list[str] = [
     "Static outlet QR labels and optional browser location are supporting signals only; neither proves a conversation occurred or that the BDM was physically present.",
     "Conversation fields and visit outcomes are self-reported demo records and are not proof of attendance.",
+    "Live camera photos and server hashing are supporting evidence only. A browser camera cannot prevent every image injection or replay attempt, and hashing does not detect all edited or reused images; duplicate matches are review flags, not fraud findings.",
+    "Each photo location is a single device-reported GPS reading (no continuous tracking). Approximate proximity uses Haversine distance and reported accuracy; GPS cannot distinguish neighbouring outlets sharing a wall, and being outside a threshold is a review flag, not proof of fraud.",
+    "Shopkeeper OTP acknowledgement in this demo uses a local simulated provider only. No real SMS or WhatsApp message was sent and no real phone number was contacted; a simulated acknowledgement is not a real independent owner acknowledgement.",
+    "The demo business date is used for planning and follow-up dates; evidence capture and server receipt timestamps use the actual server clock and are labelled separately.",
     "Order interest is not a fulfilled order or confirmed sale.",
     "Collection discussion is not verified payment, and no outstanding balance is calculated because the source data contains no receivables records.",
     "Imported historical visits remain separate, self-reported records and are not modified by this workflow.",

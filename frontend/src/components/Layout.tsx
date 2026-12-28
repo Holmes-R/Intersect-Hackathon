@@ -86,6 +86,11 @@ export function Layout({
       </div>
 
       <main className="app-main">{children}</main>
+      <div className="app-demo-footnote">
+        <NavLink to="/simulated-shopkeeper" className="text-link small">
+          Open separate simulated shopkeeper device (demo only)
+        </NavLink>
+      </div>
 
       <nav className="bottom-nav" aria-label="Primary">
         <div className="bottom-nav-inner">

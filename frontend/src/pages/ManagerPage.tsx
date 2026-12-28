@@ -6,6 +6,7 @@ import type {
   CommitmentItem,
   ManagerFilters,
   ManagerSummaryResponse,
+  ManagerVisitItem,
 } from "../types";
 import {
   dueStateLabel,
@@ -24,8 +25,50 @@ import {
 } from "../components/States";
 import { ShieldIcon } from "../components/Icons";
 import { VisitEvidenceList } from "../components/VisitEvidenceList";
+import { EvidencePhotoCards } from "../components/EvidencePhotos";
 
 type ManagerTab = "activity" | "territories" | "quality";
+
+const ACK_FILTER_OPTIONS: Array<{ value: NonNullable<ManagerFilters["acknowledgement_status"]>; label: string }> = [
+  { value: "not_requested", label: "Not requested" },
+  { value: "pending", label: "Pending acknowledgement" },
+  { value: "simulated_acknowledged", label: "Simulated owner acknowledged" },
+  { value: "owner_acknowledged", label: "Owner acknowledged (real provider)" },
+  { value: "not_acknowledged", label: "Not acknowledged" },
+  { value: "contact_unavailable", label: "Owner contact unavailable" },
+  { value: "expired", label: "OTP expired" },
+];
+
+const REVIEW_FILTER_OPTIONS: Array<{ value: NonNullable<ManagerFilters["review_status"]>; label: string }> = [
+  { value: "unreviewed", label: "Not flagged / unreviewed" },
+  { value: "needs_review", label: "Needs manager review" },
+  { value: "reviewed_ok", label: "Reviewed — no follow-up noted" },
+  { value: "reviewed_concern", label: "Reviewed — follow-up noted" },
+];
+
+const OUTCOME_FILTER_OPTIONS: Array<{ value: NonNullable<ManagerFilters["outcome"]>; label: string }> = [
+  { value: "conversation_completed", label: "Conversation completed" },
+  { value: "owner_unavailable", label: "Owner unavailable" },
+  { value: "shop_closed", label: "Shop closed" },
+  { value: "visit_not_completed", label: "Visit could not be completed" },
+];
+
+const ACK_LABELS: Record<string, string> = {
+  not_requested: "Acknowledgement not requested",
+  pending: "Acknowledgement pending",
+  simulated_acknowledged: "Simulated owner acknowledgement",
+  owner_acknowledged: "Owner acknowledged",
+  not_acknowledged: "Not acknowledged",
+  contact_unavailable: "Owner contact unavailable",
+  expired: "OTP expired",
+};
+
+const REVIEW_LABELS: Record<string, string> = {
+  unreviewed: "Not flagged for review",
+  needs_review: "Needs manager review",
+  reviewed_ok: "Reviewed — no follow-up noted",
+  reviewed_concern: "Reviewed — follow-up noted",
+};
 
 function outcomeTone(outcome: string | null): "good" | "warn" | "bad" | "neutral" | "info" {
   switch (outcome) {
@@ -104,8 +147,12 @@ export function ManagerPage({
     reloadKey,
     appliedFilters.bdm_code,
     appliedFilters.territory,
+    appliedFilters.outlet_code,
     appliedFilters.date_from,
     appliedFilters.date_to,
+    appliedFilters.outcome,
+    appliedFilters.acknowledgement_status,
+    appliedFilters.review_status,
   ]);
 
   const territoryOptions = useMemo(() => {
@@ -133,8 +180,14 @@ export function ManagerPage({
     const cleaned: ManagerFilters = {};
     if (draftFilters.bdm_code) cleaned.bdm_code = draftFilters.bdm_code;
     if (draftFilters.territory) cleaned.territory = draftFilters.territory;
+    if (draftFilters.outlet_code) cleaned.outlet_code = draftFilters.outlet_code;
     if (draftFilters.date_from) cleaned.date_from = draftFilters.date_from;
     if (draftFilters.date_to) cleaned.date_to = draftFilters.date_to;
+    if (draftFilters.outcome) cleaned.outcome = draftFilters.outcome;
+    if (draftFilters.acknowledgement_status) {
+      cleaned.acknowledgement_status = draftFilters.acknowledgement_status;
+    }
+    if (draftFilters.review_status) cleaned.review_status = draftFilters.review_status;
     setAppliedFilters(cleaned);
     setExpandedVisitId(null);
     setReloadKey((key) => key + 1);
@@ -151,8 +204,12 @@ export function ManagerPage({
   const hasAppliedFilters = Boolean(
     appliedFilters.bdm_code ||
       appliedFilters.territory ||
+      appliedFilters.outlet_code ||
       appliedFilters.date_from ||
-      appliedFilters.date_to,
+      appliedFilters.date_to ||
+      appliedFilters.outcome ||
+      appliedFilters.acknowledgement_status ||
+      appliedFilters.review_status,
   );
 
   return (
@@ -316,10 +373,110 @@ export function ManagerPage({
                 disabled={loading}
               />
             </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-outlet-filter">
+                Outlet
+              </label>
+              <select
+                id="manager-outlet-filter"
+                className="input"
+                value={draftFilters.outlet_code ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    outlet_code: event.target.value || undefined,
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All outlets</option>
+                {(data?.outlet_options ?? []).map((outlet) => (
+                  <option key={outlet.outlet_code} value={outlet.outlet_code}>
+                    {outlet.outlet_code} — {outlet.display_name}
+                    {outlet.town ? ` (${outlet.town})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-outcome-filter">
+                Conversation outcome
+              </label>
+              <select
+                id="manager-outcome-filter"
+                className="input"
+                value={draftFilters.outcome ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    outcome: (event.target.value || undefined) as ManagerFilters["outcome"],
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All outcomes</option>
+                {OUTCOME_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-ack-filter">
+                Acknowledgement status
+              </label>
+              <select
+                id="manager-ack-filter"
+                className="input"
+                value={draftFilters.acknowledgement_status ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    acknowledgement_status: (event.target.value ||
+                      undefined) as ManagerFilters["acknowledgement_status"],
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All acknowledgement statuses</option>
+                {ACK_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label className="form-label" htmlFor="manager-review-filter">
+                Review status
+              </label>
+              <select
+                id="manager-review-filter"
+                className="input"
+                value={draftFilters.review_status ?? ""}
+                onChange={(event) =>
+                  setDraftFilters((current) => ({
+                    ...current,
+                    review_status: (event.target.value || undefined) as ManagerFilters["review_status"],
+                  }))
+                }
+                disabled={loading}
+              >
+                <option value="">All review statuses</option>
+                {REVIEW_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <p className="muted small">
-            Date range applies to structured and imported visit dates, and to follow-up due dates.
-            Leave blank for all dates.
+            BDM, territory, outlet and date range apply to structured and imported visit dates and
+            follow-up due dates. Conversation outcome, acknowledgement status and review status apply
+            to structured visits only; commitments and imported history keep the BDM/territory/outlet/
+            date scope. Leave filters blank for all.
           </p>
           {filterError && (
             <p className="form-error" role="alert">
@@ -344,8 +501,20 @@ export function ManagerPage({
                 {[
                   appliedFilters.bdm_code,
                   appliedFilters.territory,
+                  appliedFilters.outlet_code ? `outlet ${appliedFilters.outlet_code}` : null,
                   appliedFilters.date_from ? `from ${formatShortDate(appliedFilters.date_from)}` : null,
                   appliedFilters.date_to ? `to ${formatShortDate(appliedFilters.date_to)}` : null,
+                  appliedFilters.outcome
+                    ? OUTCOME_FILTER_OPTIONS.find((item) => item.value === appliedFilters.outcome)?.label
+                    : null,
+                  appliedFilters.acknowledgement_status
+                    ? ACK_FILTER_OPTIONS.find(
+                        (item) => item.value === appliedFilters.acknowledgement_status,
+                      )?.label
+                    : null,
+                  appliedFilters.review_status
+                    ? REVIEW_FILTER_OPTIONS.find((item) => item.value === appliedFilters.review_status)?.label
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -364,6 +533,7 @@ export function ManagerPage({
           loading={loading}
           expandedVisitId={expandedVisitId}
           setExpandedVisitId={setExpandedVisitId}
+          onReviewed={reload}
         />
       )}
 
@@ -473,11 +643,13 @@ function FieldActivityPanel({
   loading,
   expandedVisitId,
   setExpandedVisitId,
+  onReviewed,
 }: {
   data: ManagerSummaryResponse;
   loading: boolean;
   expandedVisitId: number | null;
   setExpandedVisitId: (id: number | null) => void;
+  onReviewed: () => void;
 }) {
   return (
     <div aria-busy={loading}>
@@ -525,6 +697,73 @@ function FieldActivityPanel({
           </span>
         </div>
       </div>
+
+      <SectionHeading title="Visit evidence overview (separate signals)" />
+      <div className="manager-stat-grid" aria-label="Filtered visit evidence summary">
+        <div className="stat-tile">
+          <span className="stat-tile-label">Visits with camera photo</span>
+          <strong>{formatCount(data.structured_visits_with_photo)}</strong>
+          <span className="muted small">
+            Photo evidence available (live-camera capture, server stored and hashed). Not proof of attendance.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Visits with location captured</span>
+          <strong>{formatCount(data.structured_visits_with_location)}</strong>
+          <span className="muted small">
+            Single device-reported location reading stored on the visit or an attached photo. No continuous
+            tracking.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Simulated owner acknowledged</span>
+          <strong>{formatCount(data.structured_visits_simulated_acknowledged)}</strong>
+          <span className="muted small">
+            OTP matched through the local simulated provider only. Not a real independent acknowledgement.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Owner acknowledged (real provider)</span>
+          <strong>{formatCount(data.structured_visits_owner_acknowledged)}</strong>
+          <span className="muted small">
+            Reserved for a real external OTP provider. The demo currently uses only the simulated provider.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Acknowledgement pending</span>
+          <strong>{formatCount(data.structured_visits_pending_acknowledgement)}</strong>
+          <span className="muted small">
+            OTP was requested but not verified before save. Tracked separately from visit recording.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Duplicate photo warnings</span>
+          <strong>{formatCount(data.structured_visits_duplicate_photo_warning)}</strong>
+          <span className="muted small">
+            Exact or perceptual-hash similarity flag for manager review, not proof of fraud.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Location discrepancies</span>
+          <strong>{formatCount(data.structured_visits_location_discrepancy)}</strong>
+          <span className="muted small">
+            Approximate distance outside configured threshold and usable accuracy; review flag, not proof
+            of fraud. GPS cannot distinguish neighbouring outlets sharing a wall.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Visits requiring review</span>
+          <strong>{formatCount(data.structured_visits_requiring_review)}</strong>
+          <span className="muted small">
+            Has a duplicate or location review flag and has not yet been marked reviewed by a manager.
+          </span>
+        </div>
+      </div>
+      <InlineNotice tone="info">
+        Evidence signals are reported independently; there is no combined trust score. Photo hashes,
+        approximate proximity, duplicate flags and OTP statuses are supporting signals only. A review flag
+        is not a fraud finding, and manager review notes do not automatically penalize a BDM.
+      </InlineNotice>
 
       <div className="explain-card">
         <p>
@@ -607,6 +846,29 @@ function FieldActivityPanel({
                   <p className="muted small">
                     {visit.bdm_name} ({visit.bdm_code}) · {visit.territory ?? "Unmatched territory"}
                   </p>
+                  <div className="chip-row manager-visit-chips">
+                    <Pill tone={visit.requires_review ? "bad" : visit.review_status === "reviewed_concern" ? "warn" : "neutral"}>
+                      {visit.requires_review ? "Needs review" : REVIEW_LABELS[visit.review_status] ?? visit.review_status}
+                    </Pill>
+                    <Pill tone={visit.has_photo_evidence ? "good" : "neutral"}>
+                      {visit.photo_count > 0 ? `${visit.photo_count} photo${visit.photo_count === 1 ? "" : "s"}` : "No photo"}
+                    </Pill>
+                    {visit.has_location_evidence && <Pill tone="info">Location captured</Pill>}
+                    <Pill
+                      tone={
+                        visit.acknowledgement_status === "simulated_acknowledged" ||
+                        visit.acknowledgement_status === "owner_acknowledged"
+                          ? "good"
+                          : visit.acknowledgement_status === "pending"
+                            ? "warn"
+                            : "neutral"
+                      }
+                    >
+                      {ACK_LABELS[visit.acknowledgement_status] ?? visit.acknowledgement_status}
+                    </Pill>
+                    {visit.duplicate_photo_warning && <Pill tone="bad">Duplicate photo flag</Pill>}
+                    {visit.location_discrepancy && <Pill tone="bad">Location discrepancy</Pill>}
+                  </div>
                   {visit.agreed_action && (
                     <p className="small">
                       <strong>Agreed action:</strong> {visit.agreed_action}
@@ -698,7 +960,60 @@ function FieldActivityPanel({
                             <dd>{visit.outcome_note}</dd>
                           </div>
                         )}
+                        <div>
+                          <dt>Shopkeeper acknowledgement</dt>
+                          <dd>
+                            {visit.acknowledgement_label}
+                            {visit.acknowledgement_note ? ` — ${visit.acknowledgement_note}` : ""}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Evidence summary</dt>
+                          <dd>
+                            {visit.photo_count} photo{visit.photo_count === 1 ? "" : "s"} ·{" "}
+                            {visit.has_location_evidence ? "location captured" : "no location captured"}
+                            {visit.duplicate_photo_warning ? " · duplicate photo flag" : ""}
+                            {visit.location_discrepancy ? " · location discrepancy" : ""}
+                          </dd>
+                        </div>
+                        {visit.missing_photo_reason && (
+                          <div className="workflow-summary-wide">
+                            <dt>Missing photo reason</dt>
+                            <dd>{visit.missing_photo_reason}</dd>
+                          </div>
+                        )}
+                        {visit.missing_location_reason && (
+                          <div className="workflow-summary-wide">
+                            <dt>Missing location reason</dt>
+                            <dd>{visit.missing_location_reason}</dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt>Manager review</dt>
+                          <dd>
+                            {visit.review_status_label}
+                            {visit.reviewed_at ? ` · ${formatTimestamp(visit.reviewed_at)}` : ""}
+                          </dd>
+                        </div>
+                        {visit.review_note && (
+                          <div className="workflow-summary-wide">
+                            <dt>Manager review note</dt>
+                            <dd>{visit.review_note}</dd>
+                          </div>
+                        )}
                       </dl>
+
+                      <EvidencePhotoCards
+                        photos={visit.photos}
+                        manager
+                        heading="Camera photo evidence (authorised manager view)"
+                      />
+                      {visit.photos.length === 0 && (
+                        <p className="muted small">
+                          No camera photo evidence attached to this visit.
+                          {visit.missing_photo_reason ? ` Recorded reason: ${visit.missing_photo_reason}` : ""}
+                        </p>
+                      )}
 
                       {visit.follow_ups.length > 0 && (
                         <>
@@ -726,6 +1041,7 @@ function FieldActivityPanel({
                           heading="Evidence signals (listed separately)"
                         />
                       </div>
+                      <ManagerReviewForm visit={visit} onReviewed={onReviewed} />
                     </div>
                   )}
                 </article>
@@ -845,6 +1161,104 @@ function ManagerCommitmentCard({ item }: { item: CommitmentItem }) {
         </p>
       )}
     </article>
+  );
+}
+
+function ManagerReviewForm({
+  visit,
+  onReviewed,
+}: {
+  visit: ManagerVisitItem;
+  onReviewed: () => void;
+}) {
+  const [status, setStatus] = useState<"reviewed_ok" | "reviewed_concern">(
+    visit.review_status === "reviewed_concern" ? "reviewed_concern" : "reviewed_ok",
+  );
+  const [note, setNote] = useState(visit.review_note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submitReview(event: React.FormEvent) {
+    event.preventDefault();
+    if (note.trim().length < 3) {
+      setError("Add a short manager review note (at least 3 characters).");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await api.reviewManagerVisit(visit.visit_id, {
+        review_status: status,
+        review_note: note.trim(),
+      });
+      setMessage(response.message);
+      onReviewed();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not save the manager review note.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="manager-review-form" onSubmit={submitReview}>
+      <h4 className="workflow-subhead">Manager review note</h4>
+      <p className="muted small">
+        Record a manual review outcome. Review notes are displayed as manager context only and do not
+        automatically penalize the BDM. Review flags are prompts, not proof of fraud.
+      </p>
+      <div className="form-row">
+        <label className="form-label" htmlFor={`review-status-${visit.visit_id}`}>
+          Review status
+        </label>
+        <select
+          id={`review-status-${visit.visit_id}`}
+          className="input"
+          value={status}
+          onChange={(event) =>
+            setStatus(event.target.value as "reviewed_ok" | "reviewed_concern")
+          }
+          disabled={busy}
+        >
+          <option value="reviewed_ok">Reviewed — no follow-up noted</option>
+          <option value="reviewed_concern">Reviewed — follow-up noted</option>
+        </select>
+      </div>
+      <div className="form-row">
+        <label className="form-label" htmlFor={`review-note-${visit.visit_id}`}>
+          Review note <span className="required">Required</span>
+        </label>
+        <textarea
+          id={`review-note-${visit.visit_id}`}
+          className="input textarea"
+          rows={2}
+          maxLength={1000}
+          placeholder="e.g. Checked duplicate flag; same display photo confirmed as accidental reuse."
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          disabled={busy}
+        />
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p className="small" role="status">
+          {message}
+        </p>
+      )}
+      <div className="button-row">
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+          {busy ? "Saving review…" : "Save manager review"}
+        </button>
+      </div>
+    </form>
   );
 }
 

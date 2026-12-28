@@ -138,7 +138,15 @@ CREATE TABLE IF NOT EXISTS app_visits (
     location_latitude REAL,
     location_longitude REAL,
     location_accuracy_m REAL,
-    location_captured_at TEXT
+    location_captured_at TEXT,
+    missing_photo_reason TEXT,
+    missing_location_reason TEXT,
+    acknowledgement_status TEXT NOT NULL DEFAULT 'not_requested',
+    acknowledgement_ref TEXT,
+    acknowledgement_note TEXT,
+    review_status TEXT NOT NULL DEFAULT 'unreviewed',
+    review_note TEXT,
+    reviewed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_visits_bdm
@@ -225,6 +233,103 @@ CREATE TABLE IF NOT EXISTS my_day_rule_settings (
     settings_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- Short-lived capture sessions and private visit evidence.
+CREATE TABLE IF NOT EXISTS capture_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL UNIQUE,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    client_request_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_capture_sessions_bdm_client
+    ON capture_sessions(bdm_code, client_request_id);
+
+CREATE TABLE IF NOT EXISTS visit_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_ref TEXT UNIQUE,
+    visit_id INTEGER REFERENCES app_visits(id),
+    client_request_id TEXT NOT NULL,
+    client_capture_id TEXT NOT NULL,
+    capture_session_id INTEGER NOT NULL REFERENCES capture_sessions(id),
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    category TEXT NOT NULL CHECK (category IN ('bdm_photo', 'shop_evidence')),
+    storage_name TEXT NOT NULL UNIQUE,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+    sha256 TEXT NOT NULL,
+    phash TEXT,
+    width INTEGER,
+    height INTEGER,
+    captured_at_client TEXT NOT NULL,
+    received_at_server TEXT NOT NULL,
+    location_status TEXT NOT NULL,
+    latitude REAL,
+    longitude REAL,
+    accuracy_m REAL,
+    location_captured_at TEXT,
+    distance_m REAL,
+    proximity_status TEXT NOT NULL,
+    duplicate_status TEXT NOT NULL DEFAULT 'none',
+    duplicate_of_evidence_id INTEGER REFERENCES visit_evidence(id),
+    similarity_hamming INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE (bdm_code, client_request_id, client_capture_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_visit_evidence_visit
+    ON visit_evidence(visit_id, id);
+CREATE INDEX IF NOT EXISTS idx_visit_evidence_sha
+    ON visit_evidence(sha256);
+CREATE INDEX IF NOT EXISTS idx_visit_evidence_bdm_client
+    ON visit_evidence(bdm_code, client_request_id);
+
+-- Shopkeeper OTP acknowledgement challenges (local simulated provider).
+CREATE TABLE IF NOT EXISTS otp_challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    challenge_ref TEXT NOT NULL UNIQUE,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    client_request_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'simulated',
+    summary_text TEXT NOT NULL,
+    summary_hash TEXT NOT NULL,
+    contact_phone_masked TEXT,
+    contact_status TEXT NOT NULL,
+    otp_hash TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL,
+    sends INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TEXT,
+    expires_at TEXT,
+    verified_at TEXT,
+    invalidated_at TEXT,
+    used_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_challenges_bdm_client
+    ON otp_challenges(bdm_code, client_request_id, id);
+
+CREATE TABLE IF NOT EXISTS simulated_otp_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    challenge_ref TEXT NOT NULL REFERENCES otp_challenges(challenge_ref),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    contact_phone_masked TEXT,
+    summary_text TEXT NOT NULL,
+    otp_code TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sim_deliveries_challenge
+    ON simulated_otp_deliveries(challenge_ref, id);
 """
 
 
@@ -258,6 +363,14 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("location_longitude", "REAL"),
         ("location_accuracy_m", "REAL"),
         ("location_captured_at", "TEXT"),
+        ("missing_photo_reason", "TEXT"),
+        ("missing_location_reason", "TEXT"),
+        ("acknowledgement_status", "TEXT NOT NULL DEFAULT 'not_requested'"),
+        ("acknowledgement_ref", "TEXT"),
+        ("acknowledgement_note", "TEXT"),
+        ("review_status", "TEXT NOT NULL DEFAULT 'unreviewed'"),
+        ("review_note", "TEXT"),
+        ("reviewed_at", "TEXT"),
     ],
     "commitments": [
         ("responsible_person", "TEXT"),

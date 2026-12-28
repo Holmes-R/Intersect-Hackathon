@@ -14,6 +14,22 @@ services:
       # demo visits and follow-ups are preserved either way:
       #   FORCE_REIMPORT=1 docker compose up -d
       FORCE_REIMPORT: ${FORCE_REIMPORT:-0}
+      # Configurable visit-verification thresholds (defaults shown). Evidence
+      # files live under /data/evidence inside the persistent volume, never in
+      # the frontend's public directory.
+      EVIDENCE_MAX_UPLOAD_BYTES: ${EVIDENCE_MAX_UPLOAD_BYTES:-5242880}
+      EVIDENCE_RETENTION_DAYS: ${EVIDENCE_RETENTION_DAYS:-365}
+      PROXIMITY_THRESHOLD_M: ${PROXIMITY_THRESHOLD_M:-150}
+      MAX_USABLE_ACCURACY_M: ${MAX_USABLE_ACCURACY_M:-100}
+      PHASH_SIMILARITY_THRESHOLD: ${PHASH_SIMILARITY_THRESHOLD:-6}
+      CAPTURE_SESSION_TTL_SECONDS: ${CAPTURE_SESSION_TTL_SECONDS:-600}
+      OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-300}
+      OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
+      OTP_RESEND_COOLDOWN_SECONDS: ${OTP_RESEND_COOLDOWN_SECONDS:-30}
+      OTP_MAX_SENDS: ${OTP_MAX_SENDS:-4}
+      # Override OTP_HMAC_KEY with a secret in production. The demo default is
+      # intentionally local-only and documented as not production-grade.
+      OTP_HMAC_KEY: ${OTP_HMAC_KEY:-}
     volumes:
       # Persistent user data. Survives ordinary restarts and rebuilds.
       # Only `docker compose down -v` (or manually removing the volume) resets it.

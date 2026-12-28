@@ -12,6 +12,7 @@ import { VisitDetailPage } from "./pages/VisitDetailPage";
 import { ManagerPage } from "./pages/ManagerPage";
 import { LabelsPage } from "./pages/LabelsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { SimulatedShopkeeperPage } from "./pages/SimulatedShopkeeperPage";
 
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
@@ -112,6 +113,7 @@ export default function App() {
         />
         <Route path="/visits/:visitId" element={requireBdm(<VisitDetailPage />)} />
         <Route path="/labels" element={requireBdm(<LabelsPage bdm={selectedBdm!} />)} />
+        <Route path="/simulated-shopkeeper" element={<SimulatedShopkeeperPage />} />
         <Route
           path="/manager"
           element={

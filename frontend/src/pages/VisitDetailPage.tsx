@@ -5,6 +5,7 @@ import type { WorkflowVisitResponse } from "../types";
 import { formatShortDate, formatTimestamp } from "../utils";
 import { FollowUpCard } from "../components/FollowUpCard";
 import { VisitEvidenceList } from "../components/VisitEvidenceList";
+import { EvidencePhotoCards } from "../components/EvidencePhotos";
 import {
   EmptyState,
   ErrorBlock,
@@ -163,12 +164,54 @@ export function VisitDetailPage() {
               <dd>{summary.outcome_note}</dd>
             </div>
           )}
+          <div>
+            <dt>Shopkeeper acknowledgement</dt>
+            <dd>
+              {summary.acknowledgement_label}
+              {summary.acknowledgement_ref ? ` · ${summary.acknowledgement_ref}` : ""}
+              {summary.acknowledgement_note ? ` — ${summary.acknowledgement_note}` : ""}
+              <span className="workflow-field-note">
+                {" "}
+                Separate signal only; simulated provider is not a real independent acknowledgement.
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>Manager review</dt>
+            <dd>
+              {summary.review_status_label}
+              {summary.review_note ? ` — ${summary.review_note}` : ""}
+            </dd>
+          </div>
+          {summary.missing_photo_reason && (
+            <div className="workflow-summary-wide">
+              <dt>Missing photo reason</dt>
+              <dd>{summary.missing_photo_reason}</dd>
+            </div>
+          )}
+          {summary.missing_location_reason && (
+            <div className="workflow-summary-wide">
+              <dt>Missing location reason</dt>
+              <dd>{summary.missing_location_reason}</dd>
+            </div>
+          )}
         </dl>
         <p className="muted small">
           Recorded {formatTimestamp(data.visit.created_at)} (system clock). Visit date is the demo
           business date when saved.
         </p>
       </article>
+
+      {summary.photos.length > 0 ? (
+        <section className="section" aria-label="Camera photo evidence">
+          <EvidencePhotoCards photos={summary.photos} heading="Camera photo evidence" />
+        </section>
+      ) : (
+        <p className="muted small">
+          No camera photo evidence attached.
+          {summary.missing_photo_reason ? ` Recorded reason: ${summary.missing_photo_reason}` : ""}
+        </p>
+      )}
 
       <section className="section" aria-label="Evidence">
         <VisitEvidenceList evidence={summary.evidence} limitations={summary.limitations} />

@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from . import contracts as c
+from . import evidence_service as ev
 from . import workflow_config as wc
 from .config import get_business_date_override
 from .db import get_meta
@@ -2696,7 +2697,7 @@ def _visit_outcome_label(row: sqlite3.Row) -> tuple[Optional[str], str]:
     return None, tag_labels.get(outcome_tag, "Visit outcome")
 
 
-def _visit_evidence(row: sqlite3.Row) -> list[c.EvidenceSignal]:
+def _visit_evidence(conn: sqlite3.Connection, row: sqlite3.Row) -> list[c.EvidenceSignal]:
     _, outcome_label = _visit_outcome_label(row)
     qr_source = row["qr_source"] if "qr_source" in row.keys() else None
 
@@ -2766,7 +2767,7 @@ def _visit_evidence(row: sqlite3.Row) -> list[c.EvidenceSignal]:
                 label="Browser location not captured — permission denied",
                 value="Location permission denied; visit continued without location",
                 status="denied",
-                limitation="No location evidence stored; location is not required to save a visit.",
+                limitation="No location evidence stored; location is not required to save a visit. No continuous tracking.",
             )
         )
     elif location_status == "unavailable":
@@ -2776,7 +2777,7 @@ def _visit_evidence(row: sqlite3.Row) -> list[c.EvidenceSignal]:
                 label="Browser location not captured — unavailable or timed out",
                 value="Location unavailable; visit continued without location",
                 status="unavailable",
-                limitation="No location evidence stored; location is not required to save a visit.",
+                limitation="No location evidence stored; location is not required to save a visit. No continuous tracking.",
             )
         )
     else:
@@ -2786,9 +2787,113 @@ def _visit_evidence(row: sqlite3.Row) -> list[c.EvidenceSignal]:
                 label="Browser location not requested",
                 value="No location captured",
                 status="not_requested",
-                limitation="No location evidence stored; location is optional.",
+                limitation="No location evidence stored; location is optional. No continuous tracking.",
             )
         )
+    visit_id = int(row["id"]) if "id" in row.keys() and row["id"] is not None else None
+    photos = ev.list_evidence_for_visit(conn, visit_id) if visit_id is not None else []
+    missing_photo_reason = (
+        row["missing_photo_reason"] if "missing_photo_reason" in row.keys() else None
+    )
+    if photos:
+        flagged = [p for p in photos if p.duplicate_status != "none"]
+        label = "Photo evidence available" if not flagged else "Photo evidence available — duplicate flag for manager review"
+        refs = ", ".join(p.evidence_ref for p in photos)
+        evidence.append(
+            c.EvidenceSignal(
+                signal="photo_evidence",
+                label=label,
+                value=f"{len(photos)} camera photo(s) attached: {refs}. Duplicate status: "
+                + (
+                    "; ".join(
+                        f"{p.evidence_ref} {p.duplicate_status.replace('_', ' ')}"
+                        for p in flagged
+                    )
+                    if flagged
+                    else "no duplicate match found among stored evidence"
+                ),
+                status="review_flag" if flagged else "available",
+                limitation=(
+                    "Live camera capture plus server hashing are supporting signals only. Browser cameras "
+                    "cannot prevent every image injection or replay attack; duplicate flags are not proof of fraud."
+                ),
+            )
+        )
+    elif missing_photo_reason:
+        evidence.append(
+            c.EvidenceSignal(
+                signal="photo_evidence",
+                label="No photo evidence captured — reason recorded",
+                value=missing_photo_reason,
+                status="missing",
+                limitation=(
+                    "A visit can be recorded without photo evidence; the absence is recorded and is not "
+                    "treated as proof that no visit happened."
+                ),
+            )
+        )
+
+    located_photos = [p for p in photos if p.location_status == "captured"]
+    if located_photos:
+        first = located_photos[0]
+        distance_text = (
+            f"approximate distance {first.distance_m:.1f} m to stored outlet coordinates"
+            if first.distance_m is not None
+            else "distance not calculable (stored outlet coordinates missing)"
+        )
+        evidence.append(
+            c.EvidenceSignal(
+                signal="browser_proximity",
+                label="Photo location and approximate outlet proximity",
+                value=(
+                    f"{first.latitude:.5f}, {first.longitude:.5f} (±{first.accuracy_m:.0f} m) at "
+                    f"{first.location_captured_at}; {distance_text}; threshold "
+                    f"{first.proximity_threshold_m} m; status: {first.proximity_status}."
+                ),
+                status=first.proximity_status,
+                limitation=(
+                    "Device-reported single reading compared with stored outlet coordinates using Haversine. "
+                    "Approximate only, affected by GPS accuracy, and cannot distinguish neighbouring outlets "
+                    "sharing a wall; being outside the threshold is a review flag, not proof of fraud."
+                ),
+            )
+        )
+
+    ack_status = (
+        row["acknowledgement_status"]
+        if "acknowledgement_status" in row.keys() and row["acknowledgement_status"]
+        else "not_requested"
+    )
+    if ack_status != "not_requested":
+        ack_note = row["acknowledgement_note"] if "acknowledgement_note" in row.keys() else None
+        if ack_status == "simulated_acknowledged":
+            ack_value = (
+                "OTP matched through the local simulated OTP provider. This is recorded separately "
+                "from real independent owner acknowledgement."
+            )
+        elif ack_status == "owner_acknowledged":
+            ack_value = "Owner acknowledged through a real OTP provider."
+        elif ack_status == "pending":
+            ack_value = ack_note or "OTP was requested but not verified."
+        elif ack_status == "contact_unavailable":
+            ack_value = ack_note or "Registered outlet contact is missing or unusable; OTP was not sent."
+        else:
+            ack_value = ack_note or ev.ack_label(ack_status)
+        evidence.append(
+            c.EvidenceSignal(
+                signal="owner_acknowledgement",
+                label=ev.ack_label(ack_status),
+                value=ack_value,
+                status=ack_status,
+                limitation=(
+                    "An OTP acknowledgement indicates the person holding the registered outlet contact "
+                    "shared a code for the displayed visit summary. It does not prove physical attendance "
+                    "or that a conversation occurred. The local demo provider is simulated, not a real "
+                    "independent owner acknowledgement."
+                ),
+            )
+        )
+
     note_text = row["outcome_note"] or "No conversation note recorded"
     evidence.append(
         c.EvidenceSignal(
@@ -2841,7 +2946,10 @@ def _workflow_visit_response(
     outcome, outcome_label = _visit_outcome_label(row)
     order_interest = row["order_interest"]
     collection_discussion = row["collection_discussion"]
-    evidence = _visit_evidence(row)
+    evidence = _visit_evidence(conn, row)
+    photos = ev.list_evidence_for_visit(conn, int(row["id"]))
+    ack_status = row["acknowledgement_status"] if "acknowledgement_status" in row.keys() and row["acknowledgement_status"] else "not_requested"
+    review_status = row["review_status"] if "review_status" in row.keys() and row["review_status"] else "unreviewed"
 
     if detail_view:
         saved_message = f"Visit {row['visit_ref']} recorded in the persistent demo database (structured demo visit)."
@@ -2885,6 +2993,24 @@ def _workflow_visit_response(
         evidence=evidence,
         limitations=wc.evidence_limitations(),
         saved_message=saved_message,
+        acknowledgement_status=ack_status,
+        acknowledgement_label=ev.ack_label(ack_status),
+        acknowledgement_note=(
+            row["acknowledgement_note"] if "acknowledgement_note" in row.keys() else None
+        ),
+        acknowledgement_ref=(
+            row["acknowledgement_ref"] if "acknowledgement_ref" in row.keys() else None
+        ),
+        photos=photos,
+        review_status=review_status,
+        review_status_label=ev.review_label(review_status),
+        review_note=row["review_note"] if "review_note" in row.keys() else None,
+        missing_photo_reason=(
+            row["missing_photo_reason"] if "missing_photo_reason" in row.keys() else None
+        ),
+        missing_location_reason=(
+            row["missing_location_reason"] if "missing_location_reason" in row.keys() else None
+        ),
     )
     return c.WorkflowVisitResponse(
         visit=_app_visit_item(row),
@@ -2974,8 +3100,14 @@ def create_workflow_visit(
         if crow["status"] != "open":
             raise DomainValidationError(f"Follow-up {cid} is already completed.")
 
+    evidence_ids: list[int] = []
+    seen_evidence: set[int] = set()
+    for eid in payload.evidence_ids:
+        if eid not in seen_evidence:
+            seen_evidence.add(eid)
+            evidence_ids.append(eid)
+
     now = utc_now_iso()
-    loc = payload.location
     confirmation = payload.confirmation
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -2994,6 +3126,52 @@ def create_workflow_visit(
                 conn, bdm_code, int(race["id"]), business_day, idempotent_replay=True
             )
 
+        evidence_rows: list[sqlite3.Row] = []
+        for eid in evidence_ids:
+            erow = conn.execute(
+                "SELECT * FROM visit_evidence WHERE id = ?", (eid,)
+            ).fetchone()
+            if erow is None:
+                raise DomainValidationError(f"Evidence {eid} does not exist.")
+            if (
+                erow["bdm_code"] != bdm_code
+                or erow["outlet_code"] != outlet_code
+                or erow["client_request_id"] != payload.client_request_id
+            ):
+                raise DomainValidationError(
+                    f"Evidence {eid} is not bound to this demo BDM, outlet and visit draft."
+                )
+            if erow["visit_id"] is not None:
+                raise DomainValidationError(f"Evidence {eid} is already attached to another visit.")
+            evidence_rows.append(erow)
+
+        loc = payload.location
+        visit_location_status = payload.location_status
+        if visit_location_status != "captured":
+            photo_loc = next(
+                (e for e in evidence_rows if e["location_status"] == "captured" and e["latitude"] is not None),
+                None,
+            )
+            if photo_loc is not None:
+                # One reading only: copy the photo-capture location into the visit evidence fields.
+                visit_location_status = "captured"
+                loc = c.LocationEvidence(
+                    latitude=float(photo_loc["latitude"]),
+                    longitude=float(photo_loc["longitude"]),
+                    accuracy_m=float(photo_loc["accuracy_m"]),
+                    captured_at=photo_loc["location_captured_at"],
+                )
+
+        flagged = any(
+            erow["duplicate_status"] != "none" or erow["proximity_status"] == "outside_threshold"
+            for erow in evidence_rows
+        )
+        review_status = "needs_review" if flagged else "unreviewed"
+
+        ack_status, ack_ref, ack_note = ev.resolve_acknowledgement_for_save(
+            conn, bdm_code, outlet, payload, now
+        )
+
         cursor = conn.execute(
             "INSERT INTO app_visits("
             "visit_ref, bdm_code, outlet_code, visit_date, outcome_tag, outcome_note, created_at, "
@@ -3001,8 +3179,9 @@ def create_workflow_visit(
             "collection_note, agreed_action, responsible_person, follow_up_date, "
             "confirmation_method, qr_source, confirmation_qr_payload, manual_reason, "
             "location_status, location_latitude, location_longitude, location_accuracy_m, "
-            "location_captured_at"
-            ") VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "location_captured_at, missing_photo_reason, missing_location_reason, "
+            "acknowledgement_status, acknowledgement_ref, acknowledgement_note, review_status"
+            ") VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 bdm_code,
                 outlet_code,
@@ -3022,11 +3201,17 @@ def create_workflow_visit(
                 confirmation.qr_source,
                 confirmation.qr_payload,
                 confirmation.manual_reason,
-                payload.location_status,
+                visit_location_status,
                 loc.latitude if loc else None,
                 loc.longitude if loc else None,
                 loc.accuracy_m if loc else None,
                 loc.captured_at if loc else None,
+                payload.missing_photo_reason,
+                payload.missing_location_reason,
+                ack_status,
+                ack_ref,
+                ack_note,
+                review_status,
             ),
         )
         visit_id = int(cursor.lastrowid)
@@ -3034,6 +3219,13 @@ def create_workflow_visit(
         conn.execute(
             "UPDATE app_visits SET visit_ref = ? WHERE id = ?", (visit_ref, visit_id)
         )
+        for eid in evidence_ids:
+            updated = conn.execute(
+                "UPDATE visit_evidence SET visit_id = ? WHERE id = ? AND visit_id IS NULL",
+                (visit_id, eid),
+            )
+            if updated.rowcount != 1:
+                raise DomainValidationError(f"Evidence {eid} could not be attached transactionally.")
         if payload.agreed_action and payload.follow_up_date:
             ccur = conn.execute(
                 "INSERT INTO commitments(commitment_ref, bdm_code, outlet_code, "
@@ -3299,6 +3491,10 @@ def get_manager_summary(
     territory: Optional[str] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    outlet_code: Optional[str] = None,
+    outcome: Optional[str] = None,
+    acknowledgement_status: Optional[str] = None,
+    review_status: Optional[str] = None,
 ) -> c.ManagerSummaryResponse:
     business_day = business_date(conn)
     _, latest_month = reporting_months(conn)
@@ -3339,6 +3535,27 @@ def get_manager_summary(
 
     if date_from is not None and date_to is not None and date_from > date_to:
         raise DomainValidationError("date_from must be on or before date_to.")
+
+    outlet_filter = outlet_code.strip() if outlet_code and outlet_code.strip() else None
+    outlet_rows = conn.execute(
+        "SELECT outlet_code, name, town FROM outlets ORDER BY outlet_code"
+    ).fetchall()
+    if outlet_filter is not None:
+        matched_outlet = next(
+            (row for row in outlet_rows if row["outlet_code"].casefold() == outlet_filter.casefold()),
+            None,
+        )
+        if matched_outlet is None:
+            raise DomainValidationError(f"Unknown outlet code filter: {outlet_filter}")
+        outlet_filter = matched_outlet["outlet_code"]
+    outlet_options = [
+        c.ManagerOutletOption(
+            outlet_code=row["outlet_code"],
+            display_name=_display_name(row["name"], row["outlet_code"]),
+            town=row["town"],
+        )
+        for row in outlet_rows
+    ]
 
     territories: list[c.TerritoryManagerRow] = []
     for bdm in bdm_rows:
@@ -3389,12 +3606,24 @@ def get_manager_summary(
     if territory_filter is not None:
         visit_where.append("b.territory = ?")
         visit_params.append(territory_filter)
+    if outlet_filter is not None:
+        visit_where.append("av.outlet_code = ?")
+        visit_params.append(outlet_filter)
     if date_from is not None:
         visit_where.append("av.visit_date >= ?")
         visit_params.append(date_from.isoformat())
     if date_to is not None:
         visit_where.append("av.visit_date <= ?")
         visit_params.append(date_to.isoformat())
+    if outcome is not None:
+        visit_where.append("av.workflow_outcome = ?")
+        visit_params.append(outcome)
+    if acknowledgement_status is not None:
+        visit_where.append("COALESCE(av.acknowledgement_status, 'not_requested') = ?")
+        visit_params.append(acknowledgement_status)
+    if review_status is not None:
+        visit_where.append("COALESCE(av.review_status, 'unreviewed') = ?")
+        visit_params.append(review_status)
     visit_where_sql = " AND ".join(visit_where)
 
     structured_total = int(
@@ -3484,9 +3713,17 @@ def get_manager_summary(
 
     structured_visits: list[c.ManagerVisitItem] = []
     for row in visit_rows:
-        outcome, outcome_label = _visit_outcome_label(row)
+        visit_outcome, outcome_label = _visit_outcome_label(row)
         order_interest = row["order_interest"]
         collection_discussion = row["collection_discussion"]
+        photos = ev.list_evidence_for_visit(conn, int(row["id"]))
+        ack_status = row["acknowledgement_status"] if "acknowledgement_status" in row.keys() and row["acknowledgement_status"] else "not_requested"
+        review_state = row["review_status"] if "review_status" in row.keys() and row["review_status"] else "unreviewed"
+        duplicate_warning = any(p.duplicate_status != "none" for p in photos)
+        location_discrepancy = any(p.proximity_status == "outside_threshold" for p in photos)
+        has_location = (row["location_status"] == "captured") or any(
+            p.location_status == "captured" for p in photos
+        )
         structured_visits.append(
             c.ManagerVisitItem(
                 visit_id=int(row["id"]),
@@ -3500,7 +3737,7 @@ def get_manager_summary(
                 outlet_name=row["outlet_name"] or "",
                 outlet_display_name=_display_name(row["outlet_name"] or "", row["outlet_code"]),
                 town=row["outlet_town"],
-                outcome=outcome,
+                outcome=visit_outcome,
                 outcome_label=outcome_label,
                 outcome_note=row["outcome_note"] or "",
                 blocker=row["blocker"],
@@ -3516,10 +3753,45 @@ def get_manager_summary(
                 agreed_action=row["agreed_action"],
                 responsible_person=row["responsible_person"],
                 follow_up_date=row["follow_up_date"],
-                evidence=_visit_evidence(row),
+                evidence=_visit_evidence(conn, row),
                 follow_ups=followups_by_visit.get(int(row["id"]), []),
+                photo_count=len(photos),
+                has_photo_evidence=bool(photos),
+                has_location_evidence=has_location,
+                acknowledgement_status=ack_status,
+                acknowledgement_label=ev.ack_label(ack_status),
+                acknowledgement_note=row["acknowledgement_note"] if "acknowledgement_note" in row.keys() else None,
+                duplicate_photo_warning=duplicate_warning,
+                location_discrepancy=location_discrepancy,
+                requires_review=review_state == "needs_review",
+                review_status=review_state,
+                review_status_label=ev.review_label(review_state),
+                review_note=row["review_note"] if "review_note" in row.keys() else None,
+                reviewed_at=row["reviewed_at"] if "reviewed_at" in row.keys() else None,
+                photos=photos,
+                missing_photo_reason=row["missing_photo_reason"] if "missing_photo_reason" in row.keys() else None,
+                missing_location_reason=row["missing_location_reason"] if "missing_location_reason" in row.keys() else None,
             )
         )
+
+    structured_visits_with_photo = sum(1 for v in structured_visits if v.has_photo_evidence)
+    structured_visits_with_location = sum(1 for v in structured_visits if v.has_location_evidence)
+    simulated_ack_count = sum(
+        1 for v in structured_visits if v.acknowledgement_status == "simulated_acknowledged"
+    )
+    owner_ack_count = sum(
+        1 for v in structured_visits if v.acknowledgement_status == "owner_acknowledged"
+    )
+    pending_ack_count = sum(
+        1 for v in structured_visits if v.acknowledgement_status == "pending"
+    )
+    duplicate_warning_count = sum(
+        1 for v in structured_visits if v.duplicate_photo_warning
+    )
+    location_discrepancy_count = sum(
+        1 for v in structured_visits if v.location_discrepancy
+    )
+    requiring_review_count = sum(1 for v in structured_visits if v.requires_review)
 
     # ---- Imported historical visits in the same scope (kept separate) ----
     hist_where = ["1 = 1"]
@@ -3530,6 +3802,9 @@ def get_manager_summary(
     if territory_filter is not None:
         hist_where.append("b.territory = ?")
         hist_params.append(territory_filter)
+    if outlet_filter is not None:
+        hist_where.append("hv.outlet_code = ?")
+        hist_params.append(outlet_filter)
     if date_from is not None:
         hist_where.append("hv.visit_date >= ?")
         hist_params.append(date_from.isoformat())
@@ -3553,6 +3828,9 @@ def get_manager_summary(
     if territory_filter is not None:
         commit_where.append("b.territory = ?")
         commit_params.append(territory_filter)
+    if outlet_filter is not None:
+        commit_where.append("c.outlet_code = ?")
+        commit_params.append(outlet_filter)
     if date_from is not None:
         commit_where.append("c.due_date >= ?")
         commit_params.append(date_from.isoformat())
@@ -3635,13 +3913,19 @@ def get_manager_summary(
         applied_filters=c.ManagerAppliedFilters(
             bdm_code=bdm_filter,
             territory=territory_filter,
+            outlet_code=outlet_filter,
             date_from=date_from.isoformat() if date_from else None,
             date_to=date_to.isoformat() if date_to else None,
+            outcome=outcome,
+            acknowledgement_status=acknowledgement_status,
+            review_status=review_status,
         ),
         available_territories=available_territories,
         filter_note=(
-            "Date range applies to the structured visit date for visits and imported historical "
-            "records, and to the due date for commitments. Default (no date filter) shows all dates."
+            "BDM, territory, outlet and date range apply to structured and imported visit dates and "
+            "to follow-up due dates. Conversation outcome, acknowledgement status and review status "
+            "filters apply to structured visits only; commitments and imported historical totals keep "
+            "the BDM/territory/outlet/date scope. Default (no date filter) shows all dates."
         ),
         structured_visit_note=(
             "Structured visits are records entered through the guided workflow in this demo app. "
@@ -3664,4 +3948,13 @@ def get_manager_summary(
         open_commitments=all_open_commitments,
         overdue_commitments=overdue_commitments,
         outlets_needing_attention=outlets_needing_attention,
+        outlet_options=outlet_options,
+        structured_visits_with_photo=structured_visits_with_photo,
+        structured_visits_with_location=structured_visits_with_location,
+        structured_visits_simulated_acknowledged=simulated_ack_count,
+        structured_visits_owner_acknowledged=owner_ack_count,
+        structured_visits_pending_acknowledgement=pending_ack_count,
+        structured_visits_duplicate_photo_warning=duplicate_warning_count,
+        structured_visits_location_discrepancy=location_discrepancy_count,
+        structured_visits_requiring_review=requiring_review_count,
     )

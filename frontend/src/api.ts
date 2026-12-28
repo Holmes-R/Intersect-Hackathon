@@ -1,12 +1,20 @@
 import type {
   BootstrapResponse,
+  CaptureSessionRequest,
+  CaptureSessionResponse,
   CommitmentItem,
   DataQualitySummary,
+  EvidenceUploadResponse,
   FollowUpUpdateRequest,
   FollowUpsResponse,
   ManagerFilters,
+  ManagerReviewResponse,
+  ManagerReviewUpdateRequest,
   ManagerSummaryResponse,
   MyDayResponse,
+  OtpActionResponse,
+  OtpPrepareRequest,
+  OtpVerifyRequest,
   OutletBriefResponse,
   QueueFilter,
   QueueResponse,
@@ -14,6 +22,7 @@ import type {
   QrValidateRequest,
   QrValidateResponse,
   Scope,
+  SimulatedInboxResponse,
   VisitCreateRequest,
   VisitCreateResponse,
   WorkflowContext,
@@ -194,12 +203,111 @@ export const api = {
     const search = new URLSearchParams();
     if (filters.bdm_code) search.set("bdm_code", filters.bdm_code);
     if (filters.territory) search.set("territory", filters.territory);
+    if (filters.outlet_code) search.set("outlet_code", filters.outlet_code);
     if (filters.date_from) search.set("date_from", filters.date_from);
     if (filters.date_to) search.set("date_to", filters.date_to);
+    if (filters.outcome) search.set("outcome", filters.outcome);
+    if (filters.acknowledgement_status) {
+      search.set("acknowledgement_status", filters.acknowledgement_status);
+    }
+    if (filters.review_status) search.set("review_status", filters.review_status);
     const suffix = search.toString() ? `?${search.toString()}` : "";
     return request<ManagerSummaryResponse>(`/manager/summary${suffix}`, {
       signal,
       bdmCode: null,
     });
   },
+
+  createCaptureSession: (payload: CaptureSessionRequest) =>
+    request<CaptureSessionResponse>("/capture-sessions", {
+      method: "POST",
+      body: payload,
+    }),
+
+  uploadEvidence: async (formData: FormData): Promise<EvidenceUploadResponse> => {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const bdmCode = readStoredBdmCode();
+    if (bdmCode) headers["X-Demo-BDM"] = bdmCode;
+    let response: Response;
+    try {
+      response = await fetch("/api/evidence/upload", {
+        method: "POST",
+        headers,
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(
+        0,
+        "Could not reach the API to upload this photo. The photo is still on this screen; retry when connected.",
+      );
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    let payload: unknown = null;
+    if (contentType.includes("application/json")) {
+      payload = await response.json().catch(() => null);
+    }
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        extractDetail(payload, `Photo upload failed (${response.status} ${response.statusText})`),
+      );
+    }
+    return payload as EvidenceUploadResponse;
+  },
+
+  evidenceImage: async (
+    endpoint: string,
+    options: { manager?: boolean; signal?: AbortSignal } = {},
+  ): Promise<Blob> => {
+    const headers: Record<string, string> = {};
+    if (options.manager) {
+      headers["X-Demo-Manager"] = "1";
+    } else {
+      const bdmCode = readStoredBdmCode();
+      if (bdmCode) headers["X-Demo-BDM"] = bdmCode;
+    }
+    let response: Response;
+    try {
+      response = await fetch(endpoint, { headers, signal: options.signal });
+    } catch (error) {
+      if ((error as { name?: string }).name === "AbortError") throw error;
+      throw new ApiError(0, "Could not load the evidence image from the API.");
+    }
+    if (!response.ok) {
+      let detail = `Could not load evidence image (${response.status}).`;
+      try {
+        const body = await response.json();
+        detail = extractDetail(body, detail);
+      } catch {
+        // Keep default detail.
+      }
+      throw new ApiError(response.status, detail);
+    }
+    return response.blob();
+  },
+
+  prepareOtp: (payload: OtpPrepareRequest) =>
+    request<OtpActionResponse>("/visits/acknowledgement/otp", {
+      method: "POST",
+      body: payload,
+    }),
+
+  verifyOtp: (payload: OtpVerifyRequest) =>
+    request<OtpActionResponse>("/visits/acknowledgement/verify", {
+      method: "POST",
+      body: payload,
+    }),
+
+  simulatedInbox: (signal?: AbortSignal) =>
+    request<SimulatedInboxResponse>("/simulated-shopkeeper/inbox", {
+      signal,
+      bdmCode: null,
+    }),
+
+  reviewManagerVisit: (visitId: number, payload: ManagerReviewUpdateRequest) =>
+    request<ManagerReviewResponse>(`/manager/visits/${visitId}/review`, {
+      method: "PATCH",
+      body: payload,
+      bdmCode: null,
+    }),
 };

@@ -13,6 +13,23 @@ export type WorkflowOutcome =
   | "shop_closed"
   | "visit_not_completed";
 export type LocationStatus = "captured" | "denied" | "unavailable" | "not_requested";
+export type EvidenceCategory = "bdm_photo" | "shop_evidence";
+export type ProximityStatus =
+  | "within_threshold"
+  | "outside_threshold"
+  | "poor_accuracy"
+  | "missing_outlet_coordinates"
+  | "missing_location";
+export type DuplicateStatus = "none" | "exact_duplicate" | "similar_image";
+export type AcknowledgementStatus =
+  | "not_requested"
+  | "pending"
+  | "simulated_acknowledged"
+  | "owner_acknowledged"
+  | "not_acknowledged"
+  | "contact_unavailable"
+  | "expired";
+export type ReviewStatus = "unreviewed" | "needs_review" | "reviewed_ok" | "reviewed_concern";
 export type QrSource = "camera_scan" | "demo_alternative" | "manual_entry";
 export type WorkflowStep = "confirm" | "conversation" | "follow_up";
 export type DueState = "overdue" | "due_today" | "upcoming" | "completed";
@@ -527,10 +544,148 @@ export interface WorkflowVisitCreateRequest {
   responsible_person?: string | null;
   follow_up_date?: string | null;
   completed_commitment_ids: number[];
+  evidence_ids: number[];
+  otp_challenge_ref?: string | null;
+  missing_photo_reason?: string | null;
+  missing_location_reason?: string | null;
+}
+
+export interface CaptureSessionRequest {
+  outlet_code: string;
+  client_request_id: string;
+}
+
+export interface CaptureSessionResponse {
+  session_id: number;
+  session_token: string;
+  outlet_code: string;
+  client_request_id: string;
+  expires_at: string;
+  limitation: string;
+}
+
+export interface EvidenceDuplicateMatch {
+  evidence_id: number;
+  evidence_ref: string;
+  relation: "exact" | "similar";
+  similarity_hamming: number | null;
+  same_visit: boolean;
+  outlet_code: string;
+  bdm_code: string;
+  visit_ref: string | null;
+}
+
+export interface VisitEvidenceItem {
+  id: number;
+  evidence_ref: string;
+  visit_id: number | null;
+  client_request_id: string;
+  category: EvidenceCategory;
+  category_label: string;
+  outlet_code: string;
+  bdm_code: string;
+  captured_at_client: string;
+  received_at_server: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  sha256: string;
+  phash: string | null;
+  duplicate_status: DuplicateStatus;
+  duplicate_of_evidence_ref: string | null;
+  duplicate_similarity_hamming: number | null;
+  duplicate_matches: EvidenceDuplicateMatch[];
+  location_status: LocationStatus;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy_m: number | null;
+  location_captured_at: string | null;
+  outlet_has_coordinates: boolean;
+  distance_m: number | null;
+  proximity_status: ProximityStatus;
+  proximity_threshold_m: number;
+  proximity_note: string;
+  review_flag: boolean;
+  image_endpoint: string;
+  limitation: string;
+}
+
+export interface EvidenceUploadResponse {
+  evidence: VisitEvidenceItem;
+  idempotent_replay: boolean;
+  message: string;
+}
+
+export interface AcknowledgementSummaryRequest {
+  outlet_code: string;
+  client_request_id: string;
+  outcome: WorkflowOutcome;
+  outcome_note?: string | null;
+  blocker?: string | null;
+  order_interest?: OrderInterest | null;
+  collection_discussion?: CollectionDiscussion | null;
+  collection_note?: string | null;
+  agreed_action?: string | null;
+  responsible_person?: string | null;
+  follow_up_date?: string | null;
+}
+
+export interface OtpPrepareRequest extends AcknowledgementSummaryRequest {
+  resend: boolean;
+}
+
+export interface OtpVerifyRequest extends AcknowledgementSummaryRequest {
+  challenge_ref: string;
+  otp: string;
+}
+
+export interface OtpActionResponse {
+  challenge_ref: string | null;
+  status: string;
+  verified: boolean;
+  label: string;
+  message: string;
+  summary_text: string;
+  contact_phone_masked: string | null;
+  contact_status: string;
+  expires_at: string | null;
+  resend_available_at: string | null;
+  attempts_remaining: number | null;
+  provider: string;
+  simulated: boolean;
+  provider_label: string;
+}
+
+export interface SimulatedDeliveryItem {
+  id: number;
+  challenge_ref: string;
+  outlet_code: string;
+  outlet_display_name: string;
+  owner_name: string;
+  contact_phone_masked: string | null;
+  summary_text: string;
+  otp_code: string;
+  created_at: string;
+  expires_at: string | null;
+  challenge_status: string;
+  provider_label: string;
+}
+
+export interface SimulatedInboxResponse {
+  notice: string;
+  deliveries: SimulatedDeliveryItem[];
 }
 
 export interface EvidenceSignal {
-  signal: "outlet_qr" | "manual_confirmation" | "browser_location" | "self_reported_record";
+  signal:
+    | "outlet_qr"
+    | "manual_confirmation"
+    | "browser_location"
+    | "photo_evidence"
+    | "browser_proximity"
+    | "owner_acknowledgement"
+    | "self_reported_record";
   label: string;
   value: string;
   status: string;
@@ -565,6 +720,16 @@ export interface WorkflowVisitSummary {
   evidence: EvidenceSignal[];
   limitations: string[];
   saved_message: string;
+  acknowledgement_status: AcknowledgementStatus;
+  acknowledgement_label: string;
+  acknowledgement_note: string | null;
+  acknowledgement_ref: string | null;
+  photos: VisitEvidenceItem[];
+  review_status: ReviewStatus;
+  review_status_label: string;
+  review_note: string | null;
+  missing_photo_reason: string | null;
+  missing_location_reason: string | null;
 }
 
 export interface WorkflowVisitResponse {
@@ -694,15 +859,29 @@ export interface TerritoryManagerRow {
 export interface ManagerFilters {
   bdm_code?: string;
   territory?: string;
+  outlet_code?: string;
   date_from?: string;
   date_to?: string;
+  outcome?: WorkflowOutcome;
+  acknowledgement_status?: AcknowledgementStatus;
+  review_status?: ReviewStatus;
 }
 
 export interface ManagerAppliedFilters {
   bdm_code: string | null;
   territory: string | null;
+  outlet_code: string | null;
   date_from: string | null;
   date_to: string | null;
+  outcome: WorkflowOutcome | null;
+  acknowledgement_status: AcknowledgementStatus | null;
+  review_status: ReviewStatus | null;
+}
+
+export interface ManagerOutletOption {
+  outlet_code: string;
+  display_name: string;
+  town: string | null;
 }
 
 export interface ManagerOutcomeCount {
@@ -736,8 +915,39 @@ export interface ManagerVisitItem {
   follow_up_date: string | null;
   evidence: EvidenceSignal[];
   follow_ups: CommitmentItem[];
+  photo_count: number;
+  has_photo_evidence: boolean;
+  has_location_evidence: boolean;
+  acknowledgement_status: AcknowledgementStatus;
+  acknowledgement_label: string;
+  acknowledgement_note: string | null;
+  duplicate_photo_warning: boolean;
+  location_discrepancy: boolean;
+  requires_review: boolean;
+  review_status: ReviewStatus;
+  review_status_label: string;
+  review_note: string | null;
+  reviewed_at: string | null;
+  photos: VisitEvidenceItem[];
+  missing_photo_reason: string | null;
+  missing_location_reason: string | null;
   source_label: string;
   record_type: "structured_demo_visit";
+}
+
+export interface ManagerReviewUpdateRequest {
+  review_status: "reviewed_ok" | "reviewed_concern";
+  review_note: string;
+}
+
+export interface ManagerReviewResponse {
+  visit_id: number;
+  visit_ref: string;
+  review_status: ReviewStatus;
+  review_status_label: string;
+  review_note: string;
+  reviewed_at: string;
+  message: string;
 }
 
 export interface ManagerAttentionOutlet {
@@ -776,6 +986,15 @@ export interface ManagerSummaryResponse {
   open_commitments: CommitmentItem[];
   overdue_commitments: CommitmentItem[];
   outlets_needing_attention: ManagerAttentionOutlet[];
+  outlet_options: ManagerOutletOption[];
+  structured_visits_with_photo: number;
+  structured_visits_with_location: number;
+  structured_visits_simulated_acknowledged: number;
+  structured_visits_owner_acknowledged: number;
+  structured_visits_pending_acknowledgement: number;
+  structured_visits_duplicate_photo_warning: number;
+  structured_visits_location_discrepancy: number;
+  structured_visits_requiring_review: number;
 }
 
 export interface HealthResponse {

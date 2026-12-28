@@ -11,10 +11,12 @@ from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated, Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 
+from . import config
 from . import contracts as c
+from . import evidence_service as ev
 from .db import connect, get_meta, init_db
 from .importer import import_dataset
 from .service import (
@@ -58,6 +60,13 @@ async def lifespan(_: FastAPI):
         summary.counts.get("historical_visits"),
         summary.issue_count,
     )
+    conn = connect()
+    try:
+        purged = ev.purge_expired_evidence(conn)
+        if purged:
+            logger.info("Evidence retention purge removed %s expired file(s).", purged)
+    finally:
+        conn.close()
     yield
 
 
@@ -297,7 +306,7 @@ def create_visit_workflow(
         raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except DomainValidationError as exc:
+    except (DomainValidationError, ev.DomainValidationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     response.status_code = 200 if result.idempotent_replay else 201
     return result
@@ -345,6 +354,138 @@ def data_quality(conn: DbDep) -> c.DataQualitySummary:
     return get_data_quality(conn)
 
 
+# ---------------------------------------------------------------------------
+# Visit verification: capture session, private camera evidence, owner OTP
+# ---------------------------------------------------------------------------
+
+@app.post("/api/capture-sessions", response_model=c.CaptureSessionResponse, status_code=201)
+def create_capture_session(
+    payload: c.CaptureSessionRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.CaptureSessionResponse:
+    try:
+        return ev.create_capture_session(conn, bdm_code, payload)
+    except ev.DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/evidence/upload", response_model=c.EvidenceUploadResponse, status_code=201)
+def upload_visit_evidence(
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+    response: Response,
+    file: UploadFile = File(...),
+    capture_token: str = Form(...),
+    client_capture_id: str = Form(...),
+    category: str = Form(...),
+    captured_at: str = Form(...),
+    location_status: str = Form("not_requested"),
+    latitude: Optional[float] = Form(default=None),
+    longitude: Optional[float] = Form(default=None),
+    accuracy_m: Optional[float] = Form(default=None),
+    location_captured_at: Optional[str] = Form(default=None),
+) -> c.EvidenceUploadResponse:
+    limit = config.get_evidence_max_upload_bytes()
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image is too large. Maximum upload size is {limit} bytes.",
+        )
+    try:
+        result = ev.upload_evidence(
+            conn,
+            bdm_code,
+            capture_token,
+            client_capture_id=client_capture_id,
+            category=category,
+            captured_at=captured_at,
+            location_status=location_status,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy_m=accuracy_m,
+            location_captured_at=location_captured_at,
+            declared_content_type=file.content_type or "",
+            data=data,
+        )
+    except ev.DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    response.status_code = 200 if result.idempotent_replay else 201
+    return result
+
+
+@app.get("/api/evidence/{evidence_id}/image")
+def evidence_image(
+    evidence_id: int,
+    conn: DbDep,
+    x_demo_bdm: Annotated[Optional[str], Header(alias="X-Demo-BDM")] = None,
+    x_demo_manager: Annotated[Optional[str], Header(alias="X-Demo-Manager")] = None,
+) -> FileResponse:
+    manager_demo = (x_demo_manager or "").strip() in {"1", "true", "manager", "demo"}
+    try:
+        path, mime_type = ev.get_evidence_image(
+            conn,
+            evidence_id,
+            bdm_code=(x_demo_bdm or "").strip() or None,
+            manager_demo=manager_demo,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(
+        path,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.post("/api/visits/acknowledgement/otp", response_model=c.OtpActionResponse)
+def prepare_visit_otp(
+    payload: c.OtpPrepareRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.OtpActionResponse:
+    try:
+        return ev.prepare_otp(conn, bdm_code, payload)
+    except ev.DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/visits/acknowledgement/verify", response_model=c.OtpActionResponse)
+def verify_visit_otp(
+    payload: c.OtpVerifyRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.OtpActionResponse:
+    try:
+        return ev.verify_otp(conn, bdm_code, payload)
+    except ev.DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/simulated-shopkeeper/inbox", response_model=c.SimulatedInboxResponse)
+def simulated_shopkeeper_inbox(conn: DbDep) -> c.SimulatedInboxResponse:
+    """Clearly separated local simulator. Not a real SMS/WhatsApp inbox."""
+    return ev.simulated_inbox(conn)
+
+
 @app.get("/api/manager/summary", response_model=c.ManagerSummaryResponse)
 def manager_summary(
     conn: DbDep,
@@ -352,6 +493,10 @@ def manager_summary(
     territory: Optional[str] = Query(default=None, max_length=100),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    outlet_code: Optional[str] = Query(default=None, max_length=32),
+    outcome: Optional[c.WorkflowOutcome] = Query(default=None),
+    acknowledgement_status: Optional[c.AcknowledgementStatus] = Query(default=None),
+    review_status: Optional[c.ReviewStatus] = Query(default=None),
 ) -> c.ManagerSummaryResponse:
     try:
         return get_manager_summary(
@@ -360,6 +505,22 @@ def manager_summary(
             territory=territory,
             date_from=date_from,
             date_to=date_to,
+            outlet_code=outlet_code,
+            outcome=outcome,
+            acknowledgement_status=acknowledgement_status,
+            review_status=review_status,
         )
     except DomainValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.patch("/api/manager/visits/{visit_id}/review", response_model=c.ManagerReviewResponse)
+def manager_review_visit(
+    visit_id: int, payload: c.ManagerReviewUpdateRequest, conn: DbDep
+) -> c.ManagerReviewResponse:
+    try:
+        return ev.review_visit(conn, visit_id, payload)
+    except ev.DomainValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
