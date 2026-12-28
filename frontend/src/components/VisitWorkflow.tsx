@@ -20,10 +20,12 @@ import type {
 } from "../types";
 import { formatShortDate, formatTimestamp } from "../utils";
 import { AlertIcon, ShieldIcon } from "./Icons";
+import { ConversationDetailCard } from "./ConversationDetailCard";
+import { ConversationWorkflow } from "./ConversationWorkflow";
 import { EvidencePhotoCards } from "./EvidencePhotos";
 import { InlineNotice, Pill } from "./States";
 
-interface WorkflowDraft {
+export interface WorkflowDraft {
   version: 1;
   outlet_code: string;
   client_request_id: string;
@@ -59,6 +61,19 @@ interface WorkflowDraft {
   otp_contact_status: string;
   otp_verified: boolean;
   otp_summary_key: string;
+  conversation_mode: "recording" | "manual" | "";
+  language_hint: string;
+  consent_id: number | null;
+  consent_ref: string;
+  consent_method: "verbal" | "written" | "";
+  consent_note: string;
+  consent_at: string;
+  recording_id: number | null;
+  recording_ref: string;
+  recording_client_id: string;
+  recording_duration: number;
+  recording_uploaded: boolean;
+  recording_captured_at: string;
 }
 
 interface PhotoLocationReading {
@@ -139,6 +154,19 @@ function makeInitialDraft(outletCode: string, suggestedDate: string): WorkflowDr
     otp_contact_status: "",
     otp_verified: false,
     otp_summary_key: "",
+    conversation_mode: "",
+    language_hint: "ta-en",
+    consent_id: null,
+    consent_ref: "",
+    consent_method: "",
+    consent_note: "",
+    consent_at: "",
+    recording_id: null,
+    recording_ref: "",
+    recording_client_id: "",
+    recording_duration: 0,
+    recording_uploaded: false,
+    recording_captured_at: "",
   };
 }
 
@@ -192,7 +220,31 @@ function loadDraft(storageKey: string, outletCode: string, suggestedDate: string
     if (!Array.isArray(restored.completed_commitment_ids)) restored.completed_commitment_ids = [];
     if (!Array.isArray(restored.photos)) restored.photos = [];
     if (typeof restored.otp_verified !== "boolean") restored.otp_verified = false;
-    if (!["confirm", "conversation", "follow_up"].includes(restored.step)) restored.step = "confirm";
+    if (typeof restored.recording_uploaded !== "boolean") restored.recording_uploaded = false;
+    if (typeof restored.recording_id !== "number") restored.recording_id = null;
+    if (typeof restored.consent_id !== "number") restored.consent_id = null;
+    if (typeof restored.recording_duration !== "number") restored.recording_duration = 0;
+    if (!["recording", "manual", ""].includes(restored.conversation_mode)) {
+      restored.conversation_mode = "";
+    }
+    const rawStep = (parsed as { step?: string }).step;
+    const allowedSteps = [
+      "confirm",
+      "consent",
+      "record",
+      "transcribe",
+      "insights",
+      "review",
+      "follow_up",
+    ];
+    if (rawStep === "conversation") {
+      // Earlier drafts had a single conversation step; keep their notes in the review step.
+      restored.step = "review";
+    } else if (rawStep && allowedSteps.includes(rawStep)) {
+      restored.step = rawStep as WorkflowStep;
+    } else {
+      restored.step = "confirm";
+    }
     return restored;
   } catch {
     return null;
@@ -941,7 +993,7 @@ export function VisitWorkflow({
   const selectedOutcome = workflow.outcomes.find((item) => item.value === draft.outcome);
   const isCompleted = draft.outcome === "conversation_completed";
 
-  function goToConversation() {
+  function goToConsent() {
     setStepError(null);
     if (draft.confirmation_method === "qr" && !draft.qr_confirmed) {
       setStepError("Validate the outlet QR label before continuing, or confirm manually with a reason.");
@@ -956,7 +1008,7 @@ export function VisitWorkflow({
       return;
     }
     stopEvidenceCamera();
-    updateDraft({ step: "conversation" });
+    updateDraft({ step: "consent" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -1062,6 +1114,7 @@ export function VisitWorkflow({
           : null,
       missing_photo_reason: draft.missing_photo_reason.trim() || null,
       missing_location_reason: draft.missing_location_reason.trim() || null,
+      conversation_recording_id: draft.recording_id ?? null,
       ...(isCompleted
         ? {
             blocker: draft.blocker.trim(),
@@ -1236,6 +1289,14 @@ export function VisitWorkflow({
             )}
           </dl>
 
+          {summary.conversation && (
+            <ConversationDetailCard
+              detail={summary.conversation}
+              viewer="bdm"
+              heading="Conversation recording & AI context (supporting only)"
+            />
+          )}
+
           {summary.photos.length > 0 && (
             <EvidencePhotoCards photos={summary.photos} heading="Attached camera photo evidence" />
           )}
@@ -1314,15 +1375,17 @@ export function VisitWorkflow({
         <div className="workflow-head">
           <div>
             <span className="workflow-kicker">Central field workflow</span>
-            <h2 id="workflow-heading">Guided visit: confirm → conversation → action</h2>
+            <h2 id="workflow-heading">Guided visit: confirm → consent → record → review → save</h2>
           </div>
-          <Pill tone="accent">3 steps</Pill>
+          <Pill tone="accent">7 steps</Pill>
         </div>
         <p className="muted small">
-          Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Live
-          camera photos, optional location readings and simulated shopkeeper OTP acknowledgement are separate
-          supporting signals only; none proves attendance or a conversation. Drafts are kept in this browser
-          for refresh recovery only; saving requires the local demo API (not full offline support).
+          Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Conversation
+          recording is optional, requires explicit consent before the microphone starts, and uses a clearly
+          labelled local demo transcription/AI provider. Live camera photos, optional location readings, AI
+          outputs and simulated shopkeeper OTP acknowledgement are separate supporting signals only; none proves
+          attendance, a sale, a payment or authenticity. Drafts are kept in this browser for refresh recovery
+          only; saving requires the local demo API (not full offline support).
         </p>
 
         {restoredNotice && (
@@ -1341,15 +1404,29 @@ export function VisitWorkflow({
           {(
             [
               ["confirm", "1", "Confirm outlet"],
-              ["conversation", "2", "Record conversation"],
-              ["follow_up", "3", "Action & acknowledgement"],
+              ["consent", "2", "Obtain consent"],
+              ["record", "3", "Record conversation"],
+              ["transcribe", "4", "Transcribe"],
+              ["insights", "5", "Extract insights"],
+              ["review", "6", "Review & edit"],
+              ["follow_up", "7", "Follow-up & save"],
             ] as [WorkflowStep, string, string][]
           ).map(([key, number, label]) => (
             <li
               key={key}
               className={`workflow-step ${draft.step === key ? "workflow-step-active" : ""} ${
-                ["confirm", "conversation", "follow_up"].indexOf(draft.step) >
-                ["confirm", "conversation", "follow_up"].indexOf(key)
+                [
+                  "confirm",
+                  "consent",
+                  "record",
+                  "transcribe",
+                  "insights",
+                  "review",
+                  "follow_up",
+                ].indexOf(draft.step) >
+                ["confirm", "consent", "record", "transcribe", "insights", "review", "follow_up"].indexOf(
+                  key,
+                )
                   ? "workflow-step-done"
                   : ""
               }`}
@@ -1366,6 +1443,18 @@ export function VisitWorkflow({
             {stepError}
           </p>
         )}
+
+        <ConversationWorkflow
+          draft={draft}
+          updateDraft={updateDraft}
+          workflow={workflow}
+          businessDate={data.business_date}
+          goToStep={(step) => {
+            setStepError(null);
+            updateDraft({ step });
+          }}
+          setStepError={setStepError}
+        />
 
         {draft.step === "confirm" && (
           <div className="workflow-panel">
@@ -1821,14 +1910,14 @@ export function VisitWorkflow({
             </div>
 
             <div className="button-row">
-              <button type="button" className="btn btn-primary" onClick={goToConversation}>
-                Next: record conversation
+              <button type="button" className="btn btn-primary" onClick={goToConsent}>
+                Next: obtain consent
               </button>
             </div>
           </div>
         )}
 
-        {draft.step === "conversation" && (
+        {draft.step === "review" && (
           <div className="workflow-panel">
             <div className="workflow-identity workflow-identity-compact">
               <span className="basis-label">Outlet</span>
@@ -2017,13 +2106,18 @@ export function VisitWorkflow({
                 className="btn btn-ghost"
                 onClick={() => {
                   setStepError(null);
-                  updateDraft({ step: "confirm" });
+                  updateDraft({
+                    step:
+                      draft.conversation_mode === "manual" || !draft.recording_id
+                        ? "consent"
+                        : "insights",
+                  });
                 }}
               >
                 Back
               </button>
               <button type="button" className="btn btn-primary" onClick={goToFollowUp}>
-                Next: action &amp; follow-up
+                Next: follow-up &amp; save
               </button>
             </div>
           </div>
@@ -2342,7 +2436,7 @@ export function VisitWorkflow({
                 className="btn btn-ghost"
                 onClick={() => {
                   setStepError(null);
-                  updateDraft({ step: "conversation" });
+                  updateDraft({ step: "review" });
                 }}
                 disabled={saving}
               >

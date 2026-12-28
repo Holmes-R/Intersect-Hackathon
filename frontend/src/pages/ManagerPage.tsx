@@ -26,8 +26,9 @@ import {
 import { ShieldIcon } from "../components/Icons";
 import { VisitEvidenceList } from "../components/VisitEvidenceList";
 import { EvidencePhotoCards } from "../components/EvidencePhotos";
+import { ConversationDetailCard } from "../components/ConversationDetailCard";
 
-type ManagerTab = "activity" | "territories" | "quality";
+type ManagerTab = "activity" | "conversations" | "territories" | "quality";
 
 const ACK_FILTER_OPTIONS: Array<{ value: NonNullable<ManagerFilters["acknowledgement_status"]>; label: string }> = [
   { value: "not_requested", label: "Not requested" },
@@ -121,6 +122,7 @@ export function ManagerPage({
   const [appliedFilters, setAppliedFilters] = useState<ManagerFilters>({});
   const [filterError, setFilterError] = useState<string | null>(null);
   const [expandedVisitId, setExpandedVisitId] = useState<number | null>(null);
+  const [expandedConversationId, setExpandedConversationId] = useState<number | null>(null);
 
   const reload = useCallback(() => {
     setReloadKey((key) => key + 1);
@@ -190,6 +192,7 @@ export function ManagerPage({
     if (draftFilters.review_status) cleaned.review_status = draftFilters.review_status;
     setAppliedFilters(cleaned);
     setExpandedVisitId(null);
+    setExpandedConversationId(null);
     setReloadKey((key) => key + 1);
   }
 
@@ -198,6 +201,7 @@ export function ManagerPage({
     setAppliedFilters({});
     setFilterError(null);
     setExpandedVisitId(null);
+    setExpandedConversationId(null);
     setReloadKey((key) => key + 1);
   }
 
@@ -265,6 +269,15 @@ export function ManagerPage({
           onClick={() => setTab("activity")}
         >
           Field activity
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "conversations"}
+          className={tab === "conversations" ? "segment segment-active" : "segment"}
+          onClick={() => setTab("conversations")}
+        >
+          Conversations
         </button>
         <button
           type="button"
@@ -537,6 +550,15 @@ export function ManagerPage({
         />
       )}
 
+      {!error && data && tab === "conversations" && (
+        <ManagerConversationPanel
+          data={data}
+          loading={loading}
+          expandedConversationId={expandedConversationId}
+          setExpandedConversationId={setExpandedConversationId}
+        />
+      )}
+
       {!error && data && tab === "territories" && (
         <>
           <SectionHeading title="Territories" count={data.territories.length} />
@@ -633,6 +655,399 @@ export function ManagerPage({
           showIssueLog={showIssueLog}
           setShowIssueLog={setShowIssueLog}
         />
+      )}
+    </div>
+  );
+}
+
+function ManagerConversationPanel({
+  data,
+  loading,
+  expandedConversationId,
+  setExpandedConversationId,
+}: {
+  data: ManagerSummaryResponse;
+  loading: boolean;
+  expandedConversationId: number | null;
+  setExpandedConversationId: (id: number | null) => void;
+}) {
+  const summary = data.conversation_summary;
+  return (
+    <div aria-busy={loading} className="manager-conversation-panel">
+      {loading && (
+        <p className="muted small" role="status">
+          Updating filtered conversation view…
+        </p>
+      )}
+      <SectionHeading title="Conversation intelligence review" />
+      <InlineNotice tone="warn">
+        <strong>Supporting context only.</strong> {summary.disclosure} {data.conversation_note}
+      </InlineNotice>
+
+      <div className="manager-stat-grid" aria-label="Filtered conversation summary">
+        <div className="stat-tile">
+          <span className="stat-tile-label">Consented conversations recorded</span>
+          <strong>{formatCount(summary.conversations_recorded)}</strong>
+          <span className="muted small">
+            Recordings uploaded after explicit consent. Audio is private to owning BDM / authorised manager demo
+            view and is never proof of attendance.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Visits with recorded consent</span>
+          <strong>{formatCount(summary.visits_with_consent)}</strong>
+          <span className="muted small">
+            Visits in filter that recorded explicit consent before recording.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Transcripts available</span>
+          <strong>{formatCount(summary.transcripts_available)}</strong>
+          <span className="muted small">
+            Transcripts from configured provider (demo provider is deterministic mock, not real speech
+            recognition). PII fields are masked where redaction is enabled.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Analyzed conversations</span>
+          <strong>{formatCount(summary.analyzed_conversations)}</strong>
+          <span className="muted small">
+            Latest grounded AI analysis per conversation. AI outputs are suggestions only.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Grounded AI insights</span>
+          <strong>{formatCount(summary.total_insights)}</strong>
+          <span className="muted small">
+            Each insight cites a transcript excerpt. Counted from latest analysis per conversation.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Accepted field suggestions</span>
+          <strong>{formatCount(summary.accepted_field_suggestions)}</strong>
+          <span className="muted small">
+            {formatCount(summary.pending_field_suggestions)} pending ·{" "}
+            {formatCount(summary.rejected_field_suggestions)} rejected by BDM. Only accepted values inform
+            BDM-confirmed fields.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Accepted follow-up recommendations</span>
+          <strong>{formatCount(summary.accepted_follow_up_recommendations)}</strong>
+          <span className="muted small">
+            {formatCount(summary.pending_follow_up_recommendations)} pending ·{" "}
+            {formatCount(summary.rejected_follow_up_recommendations)} rejected. Accepted recommendations create
+            persistent follow-ups.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Conversation open follow-ups</span>
+          <strong>{formatCount(summary.conversation_open_follow_ups)}</strong>
+          <span className="muted small">
+            Open follow-ups created from accepted recommendations ·{" "}
+            {formatCount(summary.conversation_completed_follow_ups)} completed.
+          </span>
+        </div>
+        <div className="stat-tile">
+          <span className="stat-tile-label">Audio purged (retention)</span>
+          <strong>{formatCount(summary.audio_purged_count)}</strong>
+          <span className="muted small">
+            Audio bytes removed by configured retention policy; transcript/analysis metadata may remain.
+          </span>
+        </div>
+      </div>
+
+      <SectionHeading title="Insights by category" count={data.conversation_insight_categories.length} />
+      {data.conversation_insight_categories.length === 0 ? (
+        <EmptyState title="No conversation insights in these filters">
+          Record a conversation and extract insights to see aggregated categories.
+        </EmptyState>
+      ) : (
+        <div className="conversation-category-grid">
+          {data.conversation_insight_categories.map((row) => (
+            <div key={row.category} className="conversation-category-tile">
+              <strong>{row.label}</strong>
+              <span className="stat-value">{formatCount(row.count)}</span>
+              <span className="muted small">
+                {formatCount(row.outlets_count)} outlet(s) · {formatCount(row.bdms_count)} BDM(s) · AI-extracted
+                from transcripts
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="manager-two-col">
+        <div>
+          <SectionHeading title="Product / model demand" count={data.conversation_product_demands.length} />
+          {data.conversation_product_demands.length === 0 ? (
+            <p className="muted small">No product or model mentions extracted in these filters.</p>
+          ) : (
+            <div className="table-wrap card">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Product / model mentioned</th>
+                    <th scope="col" className="num">Mentions</th>
+                    <th scope="col" className="num">Outlets</th>
+                    <th scope="col" className="num">BDMs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.conversation_product_demands.map((row) => (
+                    <tr key={row.product}>
+                      <th scope="row">{row.product}</th>
+                      <td className="num">{formatCount(row.mentions)}</td>
+                      <td className="num">{formatCount(row.outlets_count)}</td>
+                      <td className="num">{formatCount(row.bdms_count)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        <div>
+          <SectionHeading title="Recurring distributor issues" count={data.recurring_distributor_issues.length} />
+          {data.recurring_distributor_issues.length === 0 ? (
+            <p className="muted small">No recurring distributor issues extracted in these filters.</p>
+          ) : (
+            <div className="card-list">
+              {data.recurring_distributor_issues.map((issue) => (
+                <article key={issue.issue_key} className="card conversation-issue-card">
+                  <div className="followup-head">
+                    <strong>{issue.label}</strong>
+                    <Pill tone="warn">{formatCount(issue.count)} mention(s)</Pill>
+                  </div>
+                  <p className="muted small">
+                    {formatCount(issue.outlets_count)} outlet(s) · {formatCount(issue.bdms_count)} BDM(s)
+                  </p>
+                  {issue.example_excerpts.map((excerpt, index) => (
+                    <blockquote key={index} className="excerpt-quote">
+                      <span className="muted small">Example transcript excerpt</span>
+                      <p>{excerpt}</p>
+                    </blockquote>
+                  ))}
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <SectionHeading title="Conversation activity by BDM" count={data.conversation_by_bdm.length} />
+      <div className="table-wrap card">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">BDM</th>
+              <th scope="col" className="num">Conversations</th>
+              <th scope="col" className="num">Transcribed</th>
+              <th scope="col" className="num">Analyzed</th>
+              <th scope="col" className="num">Insights</th>
+              <th scope="col" className="num">Accepted field suggestions</th>
+              <th scope="col" className="num">Accepted follow-ups</th>
+              <th scope="col" className="num">Open / done follow-ups</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.conversation_by_bdm.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="muted">
+                  No conversations in these filters.
+                </td>
+              </tr>
+            ) : (
+              data.conversation_by_bdm.map((row) => (
+                <tr key={row.bdm_code}>
+                  <th scope="row">
+                    <span className="table-primary">{row.bdm_name}</span>
+                    <span className="mono muted small">{row.bdm_code}</span>
+                    {row.territory && <span className="block-note muted small">{row.territory}</span>}
+                  </th>
+                  <td className="num">{formatCount(row.conversations)}</td>
+                  <td className="num">{formatCount(row.transcribed)}</td>
+                  <td className="num">{formatCount(row.analyzed)}</td>
+                  <td className="num">{formatCount(row.insights)}</td>
+                  <td className="num">{formatCount(row.accepted_field_suggestions)}</td>
+                  <td className="num">{formatCount(row.accepted_follow_up_recommendations)}</td>
+                  <td className="num">
+                    {formatCount(row.open_follow_ups)} / {formatCount(row.completed_follow_ups)}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <SectionHeading title="Conversation activity by outlet" count={data.conversation_by_outlet.length} />
+      <div className="table-wrap card">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Outlet</th>
+              <th scope="col">BDM / territory</th>
+              <th scope="col" className="num">Conversations</th>
+              <th scope="col" className="num">Insights</th>
+              <th scope="col" className="num">Opportunities</th>
+              <th scope="col" className="num">Pricing objections</th>
+              <th scope="col" className="num">Stock concerns</th>
+              <th scope="col" className="num">Product enquiries</th>
+              <th scope="col" className="num">Competitor mentions</th>
+              <th scope="col" className="num">Payment discussions</th>
+              <th scope="col" className="num">Open follow-ups</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.conversation_by_outlet.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="muted">
+                  No conversations in these filters.
+                </td>
+              </tr>
+            ) : (
+              data.conversation_by_outlet.map((row) => (
+                <tr key={`${row.outlet_code}-${row.bdm_code}`}>
+                  <th scope="row">
+                    <span className="table-primary">{row.outlet_display_name}</span>
+                    <span className="mono muted small">{row.outlet_code}</span>
+                    {row.town && <span className="block-note muted small">{row.town}</span>}
+                  </th>
+                  <td>
+                    {row.bdm_name}
+                    <span className="block-note muted small">
+                      {row.bdm_code}
+                      {row.territory ? ` · ${row.territory}` : ""}
+                    </span>
+                  </td>
+                  <td className="num">{formatCount(row.conversations)}</td>
+                  <td className="num">{formatCount(row.insights)}</td>
+                  <td className="num">{formatCount(row.opportunities)}</td>
+                  <td className="num">{formatCount(row.pricing_objections)}</td>
+                  <td className="num">{formatCount(row.stock_concerns)}</td>
+                  <td className="num">{formatCount(row.product_enquiries)}</td>
+                  <td className="num">{formatCount(row.competitor_mentions)}</td>
+                  <td className="num">{formatCount(row.payment_discussions)}</td>
+                  <td className="num">{formatCount(row.open_follow_ups)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <SectionHeading
+        title="Conversation review queue"
+        count={data.conversations.length}
+      />
+      <p className="muted small section-intro">
+        Recordings, transcripts, summaries, confirmed commitments, objections, opportunities and product demand
+        from conversations in the selected filters. Expand a conversation to review details and play audio
+        through the manager demo header. None of this is definitive proof of attendance, sales, payment or
+        authenticity.
+      </p>
+      {data.conversations_truncated && (
+        <InlineNotice tone="info">
+          Showing the most recent {formatCount(data.conversations.length)} conversations in this filter.
+        </InlineNotice>
+      )}
+      {data.conversations.length === 0 ? (
+        <EmptyState title="No conversations in these filters">
+          Record a consented conversation through the guided visit workflow to review it here.
+        </EmptyState>
+      ) : (
+        <div className="card-list">
+          {data.conversations.map((item) => {
+            const expanded = expandedConversationId === item.visit_id;
+            const detail = item.conversation;
+            const analysis = detail.analysis;
+            return (
+              <article key={`${item.visit_id}-${detail.recording.id}`} className="card manager-visit-card">
+                <div className="followup-head">
+                  <div>
+                    <span className="mono small muted">
+                      {item.visit_ref} · {formatShortDate(item.visit_date)} ·{" "}
+                      {detail.recording.recording_ref}
+                    </span>
+                    <h3>{item.outlet_display_name}</h3>
+                  </div>
+                  <Pill tone={analysis ? "info" : "neutral"}>
+                    {analysis ? `${analysis.insights.length} insight(s)` : "Not analyzed"}
+                  </Pill>
+                </div>
+                <p className="followup-meta">
+                  <span className="mono muted">{item.outlet_code}</span>
+                  {item.town ? ` · ${item.town}` : ""} · {item.bdm_name} ({item.bdm_code})
+                  {item.territory ? ` · ${item.territory}` : ""}
+                </p>
+                <div className="chip-row manager-visit-chips">
+                  <Pill tone="neutral">{item.outcome_label}</Pill>
+                  {detail.transcript && (
+                    <Pill tone="info">{detail.transcript.language_label}</Pill>
+                  )}
+                  {analysis?.summary && <Pill tone="warn">AI summary available</Pill>}
+                  {item.follow_ups.length > 0 && (
+                    <Pill tone="good">{item.follow_ups.length} follow-up(s)</Pill>
+                  )}
+                  {detail.recording.audio_purged_at && <Pill tone="neutral">Audio purged</Pill>}
+                </div>
+                {analysis?.summary && <p className="small">{analysis.summary}</p>}
+                {item.agreed_action && (
+                  <p className="small">
+                    <strong>BDM-confirmed action:</strong> {item.agreed_action}
+                    {item.responsible_person ? ` · ${item.responsible_person}` : ""}
+                    {item.follow_up_date ? ` · due ${formatShortDate(item.follow_up_date)}` : ""}
+                  </p>
+                )}
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    aria-expanded={expanded}
+                    aria-controls={`manager-conversation-detail-${item.visit_id}`}
+                    onClick={() =>
+                      setExpandedConversationId(expanded ? null : item.visit_id)
+                    }
+                  >
+                    {expanded ? "Hide conversation" : "Review conversation"}
+                  </button>
+                </div>
+                {expanded && (
+                  <div
+                    className="manager-visit-detail"
+                    id={`manager-conversation-detail-${item.visit_id}`}
+                  >
+                    {item.follow_ups.length > 0 && (
+                      <>
+                        <h4 className="workflow-subhead">Follow-ups saved from this visit</h4>
+                        <ul className="manager-followup-list">
+                          {item.follow_ups.map((followUp) => (
+                            <li key={followUp.id}>
+                              <span className="mono small muted">{followUp.commitment_ref}</span>{" "}
+                              <strong>{followUp.description}</strong> · due{" "}
+                              {formatShortDate(followUp.due_date)}{" "}
+                              <Pill tone={dueTone(followUp)}>
+                                {followUp.status === "done"
+                                  ? "Completed"
+                                  : dueStateLabel(followUp.due_state, followUp.days_until_due)}
+                              </Pill>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                    <ConversationDetailCard
+                      detail={detail}
+                      viewer="manager"
+                      heading="Conversation recording, transcript & AI analysis (authorised manager demo view)"
+                    />
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
       )}
     </div>
   );

@@ -30,6 +30,17 @@ services:
       # Override OTP_HMAC_KEY with a secret in production. The demo default is
       # intentionally local-only and documented as not production-grade.
       OTP_HMAC_KEY: ${OTP_HMAC_KEY:-}
+      # Optional conversation recording / transcript / AI-review settings.
+      # Defaults: mock deterministic providers (clearly labelled, no paid API),
+      # private audio under /data/conversations, 25 MiB upload cap,
+      # 180-day audio retention and PII masking enabled.
+      CONVERSATION_AUDIO_DIR: ${CONVERSATION_AUDIO_DIR:-/data/conversations}
+      CONVERSATION_AUDIO_MAX_UPLOAD_BYTES: ${CONVERSATION_AUDIO_MAX_UPLOAD_BYTES:-26214400}
+      CONVERSATION_RETENTION_DAYS: ${CONVERSATION_RETENTION_DAYS:-180}
+      CONVERSATION_MAX_DURATION_SECONDS: ${CONVERSATION_MAX_DURATION_SECONDS:-3600}
+      TRANSCRIPTION_PROVIDER: ${TRANSCRIPTION_PROVIDER:-mock}
+      CONVERSATION_INTELLIGENCE_PROVIDER: ${CONVERSATION_INTELLIGENCE_PROVIDER:-mock}
+      CONVERSATION_PII_REDACTION: ${CONVERSATION_PII_REDACTION:-1}
     volumes:
       # Persistent user data. Survives ordinary restarts and rebuilds.
       # Only `docker compose down -v` (or manually removing the volume) resets it.

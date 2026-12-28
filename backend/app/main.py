@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import config
 from . import contracts as c
+from . import conversation_service as cv
 from . import evidence_service as ev
 from .db import connect, get_meta, init_db
 from .importer import import_dataset
@@ -65,6 +66,12 @@ async def lifespan(_: FastAPI):
         purged = ev.purge_expired_evidence(conn)
         if purged:
             logger.info("Evidence retention purge removed %s expired file(s).", purged)
+        purged_audio = cv.purge_expired_conversations(conn)
+        if purged_audio:
+            logger.info(
+                "Conversation retention purge removed %s expired audio file(s).",
+                purged_audio,
+            )
     finally:
         conn.close()
     yield
@@ -293,6 +300,244 @@ def follow_ups(bdm_code: DemoBdmDep, conn: DbDep) -> c.FollowUpsResponse:
     return list_follow_ups(conn, bdm_code)
 
 
+# ---------------------------------------------------------------------------
+# Consent-gated conversation recording, transcription and AI review
+# ---------------------------------------------------------------------------
+
+
+def _raise_conversation_http(exc: Exception) -> None:
+    if isinstance(exc, ScopeError):
+        raise HTTPException(
+            status_code=404, detail="Outlet not available in your demo scope."
+        ) from exc
+    if isinstance(exc, cv.DomainValidationError):
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if isinstance(exc, LookupError):
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if isinstance(exc, RuntimeError):
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    raise exc
+
+
+def _manager_demo(header: Optional[str]) -> bool:
+    return (header or "").strip().lower() in {"1", "true", "manager", "demo"}
+
+
+@app.post(
+    "/api/conversations/consent",
+    response_model=c.ConversationConsentResponse,
+    status_code=201,
+)
+def create_conversation_consent(
+    payload: c.ConversationConsentRequest, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.ConversationConsentResponse:
+    try:
+        return cv.create_consent(conn, bdm_code, payload)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.post(
+    "/api/conversations/recordings",
+    response_model=c.ConversationRecordingDetailResponse,
+)
+def upload_conversation_recording(
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+    response: Response,
+    file: UploadFile = File(...),
+    consent_id: int = Form(...),
+    client_recording_id: str = Form(...),
+    duration_seconds: float = Form(...),
+    captured_at: str = Form(...),
+    language_hint: Optional[str] = Form(default=None),
+) -> c.ConversationRecordingDetailResponse:
+    limit = config.get_conversation_max_upload_bytes()
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Recording audio is too large. Maximum upload size is {limit} bytes.",
+        )
+    try:
+        detail, replay = cv.upload_recording(
+            conn,
+            bdm_code,
+            consent_id=consent_id,
+            client_recording_id=client_recording_id,
+            duration_seconds=duration_seconds,
+            captured_at=captured_at,
+            language_hint=language_hint,
+            declared_content_type=file.content_type or "",
+            data=data,
+        )
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+    response.status_code = 200 if replay else 201
+    message = (
+        f"Recording {detail.recording.recording_ref} was already uploaded for this visit draft."
+        if replay
+        else (
+            f"Recording {detail.recording.recording_ref} uploaded privately after explicit consent. "
+            "AI transcription is a separate, reviewable step."
+        )
+    )
+    return detail.model_copy(update={"message": message, "idempotent_replay": replay})
+
+
+@app.get(
+    "/api/conversations/recordings/{recording_id}",
+    response_model=c.ConversationRecordingDetailResponse,
+)
+def get_conversation_recording(
+    recording_id: int,
+    conn: DbDep,
+    x_demo_bdm: Annotated[Optional[str], Header(alias="X-Demo-BDM")] = None,
+    x_demo_manager: Annotated[Optional[str], Header(alias="X-Demo-Manager")] = None,
+) -> c.ConversationRecordingDetailResponse:
+    try:
+        return cv.get_conversation_detail_authorized(
+            conn,
+            recording_id,
+            bdm_code=(x_demo_bdm or "").strip() or None,
+            manager_demo=_manager_demo(x_demo_manager),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/conversations/recordings/{recording_id}/audio")
+def get_conversation_recording_audio(
+    recording_id: int,
+    conn: DbDep,
+    x_demo_bdm: Annotated[Optional[str], Header(alias="X-Demo-BDM")] = None,
+    x_demo_manager: Annotated[Optional[str], Header(alias="X-Demo-Manager")] = None,
+) -> FileResponse:
+    try:
+        path, mime_type = cv.get_conversation_audio(
+            conn,
+            recording_id,
+            bdm_code=(x_demo_bdm or "").strip() or None,
+            manager_demo=_manager_demo(x_demo_manager),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(
+        path,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.post(
+    "/api/conversations/recordings/{recording_id}/transcribe",
+    response_model=c.ConversationTranscribeResponse,
+)
+def transcribe_conversation_recording(
+    recording_id: int,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+    force: bool = Query(default=False),
+) -> c.ConversationTranscribeResponse:
+    try:
+        return cv.transcribe_recording(conn, bdm_code, recording_id, force=force)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.patch(
+    "/api/conversations/recordings/{recording_id}/transcript",
+    response_model=c.ConversationTranscriptUpdateResponse,
+)
+def update_conversation_transcript(
+    recording_id: int,
+    payload: c.ConversationTranscriptUpdateRequest,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+) -> c.ConversationTranscriptUpdateResponse:
+    try:
+        return cv.update_transcript(conn, bdm_code, recording_id, payload)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.post(
+    "/api/conversations/recordings/{recording_id}/analyze",
+    response_model=c.ConversationAnalyzeResponse,
+)
+def analyze_conversation_recording(
+    recording_id: int, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.ConversationAnalyzeResponse:
+    try:
+        return cv.analyze_recording(conn, bdm_code, recording_id)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.patch(
+    "/api/conversations/suggestions/{suggestion_id}",
+    response_model=c.ConversationFieldSuggestionItem,
+)
+def review_conversation_suggestion(
+    suggestion_id: int,
+    payload: c.ConversationSuggestionReviewRequest,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+) -> c.ConversationFieldSuggestionItem:
+    try:
+        return cv.review_field_suggestion(conn, bdm_code, suggestion_id, payload)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.patch(
+    "/api/conversations/follow-up-recommendations/{recommendation_id}",
+    response_model=c.ConversationFollowUpRecommendationItem,
+)
+def review_conversation_follow_up_recommendation(
+    recommendation_id: int,
+    payload: c.ConversationFollowUpRecommendationReviewRequest,
+    bdm_code: DemoBdmDep,
+    conn: DbDep,
+) -> c.ConversationFollowUpRecommendationItem:
+    try:
+        return cv.review_follow_up_recommendation(
+            conn, bdm_code, recommendation_id, payload
+        )
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
+@app.delete(
+    "/api/conversations/recordings/{recording_id}",
+    response_model=c.ConversationDeleteResponse,
+)
+def delete_conversation_recording(
+    recording_id: int, bdm_code: DemoBdmDep, conn: DbDep
+) -> c.ConversationDeleteResponse:
+    try:
+        return cv.delete_recording(conn, bdm_code, recording_id)
+    except Exception as exc:
+        _raise_conversation_http(exc)
+        raise  # pragma: no cover
+
+
 @app.post("/api/visits/workflow", response_model=c.WorkflowVisitResponse)
 def create_visit_workflow(
     payload: c.WorkflowVisitCreateRequest,
@@ -306,7 +551,7 @@ def create_visit_workflow(
         raise HTTPException(status_code=404, detail="Outlet not available in your demo scope.") from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (DomainValidationError, ev.DomainValidationError) as exc:
+    except (DomainValidationError, cv.DomainValidationError, ev.DomainValidationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     response.status_code = 200 if result.idempotent_replay else 201
     return result

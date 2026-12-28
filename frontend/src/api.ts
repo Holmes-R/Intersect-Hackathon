@@ -3,6 +3,18 @@ import type {
   CaptureSessionRequest,
   CaptureSessionResponse,
   CommitmentItem,
+  ConversationAnalyzeResponse,
+  ConversationConsentRequest,
+  ConversationConsentResponse,
+  ConversationDeleteResponse,
+  ConversationFieldSuggestionItem,
+  ConversationFollowUpRecommendationItem,
+  ConversationFollowUpRecommendationReviewRequest,
+  ConversationRecordingDetailResponse,
+  ConversationSuggestionReviewRequest,
+  ConversationTranscriptUpdateRequest,
+  ConversationTranscriptUpdateResponse,
+  ConversationTranscribeResponse,
   DataQualitySummary,
   EvidenceUploadResponse,
   FollowUpUpdateRequest,
@@ -310,4 +322,122 @@ export const api = {
       body: payload,
       bdmCode: null,
     }),
+
+  createConversationConsent: (payload: ConversationConsentRequest) =>
+    request<ConversationConsentResponse>("/conversations/consent", {
+      method: "POST",
+      body: payload,
+    }),
+
+  uploadConversationRecording: async (
+    formData: FormData,
+  ): Promise<ConversationRecordingDetailResponse> => {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const bdmCode = readStoredBdmCode();
+    if (bdmCode) headers["X-Demo-BDM"] = bdmCode;
+    let response: Response;
+    try {
+      response = await fetch("/api/conversations/recordings", {
+        method: "POST",
+        headers,
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(
+        0,
+        "Could not reach the API to upload this recording. The recording is still on this device; retry when connected.",
+      );
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    let payload: unknown = null;
+    if (contentType.includes("application/json")) {
+      payload = await response.json().catch(() => null);
+    }
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        extractDetail(payload, `Recording upload failed (${response.status} ${response.statusText})`),
+      );
+    }
+    return payload as ConversationRecordingDetailResponse;
+  },
+
+  conversationDetail: (recordingId: number, signal?: AbortSignal) =>
+    request<ConversationRecordingDetailResponse>(`/conversations/recordings/${recordingId}`, {
+      signal,
+    }),
+
+  transcribeConversation: (recordingId: number, force = false) =>
+    request<ConversationTranscribeResponse>(
+      `/conversations/recordings/${recordingId}/transcribe${force ? "?force=true" : ""}`,
+      { method: "POST" },
+    ),
+
+  updateConversationTranscript: (
+    recordingId: number,
+    payload: ConversationTranscriptUpdateRequest,
+  ) =>
+    request<ConversationTranscriptUpdateResponse>(
+      `/conversations/recordings/${recordingId}/transcript`,
+      { method: "PATCH", body: payload },
+    ),
+
+  analyzeConversation: (recordingId: number) =>
+    request<ConversationAnalyzeResponse>(`/conversations/recordings/${recordingId}/analyze`, {
+      method: "POST",
+    }),
+
+  reviewConversationSuggestion: (
+    suggestionId: number,
+    payload: ConversationSuggestionReviewRequest,
+  ) =>
+    request<ConversationFieldSuggestionItem>(`/conversations/suggestions/${suggestionId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  reviewConversationRecommendation: (
+    recommendationId: number,
+    payload: ConversationFollowUpRecommendationReviewRequest,
+  ) =>
+    request<ConversationFollowUpRecommendationItem>(
+      `/conversations/follow-up-recommendations/${recommendationId}`,
+      { method: "PATCH", body: payload },
+    ),
+
+  deleteConversationRecording: (recordingId: number) =>
+    request<ConversationDeleteResponse>(`/conversations/recordings/${recordingId}`, {
+      method: "DELETE",
+    }),
+
+  conversationAudio: async (
+    endpoint: string,
+    options: { manager?: boolean; signal?: AbortSignal } = {},
+  ): Promise<Blob> => {
+    const headers: Record<string, string> = {};
+    if (options.manager) {
+      headers["X-Demo-Manager"] = "1";
+    } else {
+      const bdmCode = readStoredBdmCode();
+      if (bdmCode) headers["X-Demo-BDM"] = bdmCode;
+    }
+    let response: Response;
+    try {
+      response = await fetch(endpoint, { headers, signal: options.signal });
+    } catch (error) {
+      if ((error as { name?: string }).name === "AbortError") throw error;
+      throw new ApiError(0, "Could not load the conversation recording from the API.");
+    }
+    if (!response.ok) {
+      let detail = `Could not load conversation recording (${response.status}).`;
+      try {
+        const body = await response.json();
+        detail = extractDetail(body, detail);
+      } catch {
+        // Keep default detail.
+      }
+      throw new ApiError(response.status, detail);
+    }
+    return response.blob();
+  },
 };

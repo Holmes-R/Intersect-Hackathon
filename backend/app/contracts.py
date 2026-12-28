@@ -48,6 +48,39 @@ AcknowledgementStatus = Literal[
     "expired",
 ]
 ReviewStatus = Literal["unreviewed", "needs_review", "reviewed_ok", "reviewed_concern"]
+ConversationInsightCategory = Literal[
+    "customer_requirement",
+    "sales_opportunity",
+    "product_enquiry",
+    "stock_concern",
+    "pricing_objection",
+    "competitor_mention",
+    "payment_collection",
+    "order_interest",
+    "customer_feedback",
+    "commitment",
+    "follow_up",
+]
+FieldSuggestionStatus = Literal["pending", "accepted", "rejected"]
+FieldSuggestionField = Literal[
+    "outcome",
+    "outcome_note",
+    "blocker",
+    "order_interest",
+    "collection_discussion",
+    "collection_note",
+    "agreed_action",
+    "responsible_person",
+    "follow_up_date",
+]
+FollowUpRecommendationKind = Literal[
+    "pricing",
+    "model_availability",
+    "payment_commitment",
+    "another_visit",
+    "distributor_escalation",
+]
+FollowUpRecommendationStatus = Literal["pending", "accepted", "rejected"]
 
 
 class BdmSummary(BaseModel):
@@ -719,6 +752,14 @@ class WorkflowContext(BaseModel):
     collection_discussion_options: list[WorkflowLabeledOption]
     evidence_limitations: list[str]
     suggested_follow_up_date: str
+    recording_consent_text: str = ""
+    recording_consent_version: str = ""
+    recording_notice: str = ""
+    recording_retention_days: int = 0
+    transcription_provider: str = "mock"
+    transcription_provider_label: str = ""
+    intelligence_provider_label: str = ""
+    conversation_limitations: list[str] = Field(default_factory=list)
 
 
 class QrValidateRequest(BaseModel):
@@ -807,6 +848,7 @@ class WorkflowVisitCreateRequest(BaseModel):
     otp_challenge_ref: Optional[str] = Field(default=None, max_length=80)
     missing_photo_reason: Optional[str] = Field(default=None, max_length=300)
     missing_location_reason: Optional[str] = Field(default=None, max_length=300)
+    conversation_recording_id: Optional[int] = None
 
     @field_validator(
         "outlet_code", "client_request_id", "outcome_note", "blocker",
@@ -1047,6 +1089,262 @@ class SimulatedInboxResponse(BaseModel):
     deliveries: list[SimulatedDeliveryItem]
 
 
+# ---------------------------------------------------------------------------
+# Conversation consent, private recording, transcript, AI insights and review
+# ---------------------------------------------------------------------------
+
+
+class ConversationConsentRequest(BaseModel):
+    outlet_code: str = Field(min_length=1, max_length=32)
+    client_request_id: str = Field(min_length=8, max_length=100)
+    consent_given: bool
+    consent_method: Literal["verbal", "written"] = "verbal"
+    consented_at_client: str = Field(min_length=10, max_length=64)
+    note: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("outlet_code", "client_request_id")
+    @classmethod
+    def _strip_consent_text(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("note")
+    @classmethod
+    def _clean_consent_note(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @field_validator("consented_at_client")
+    @classmethod
+    def _valid_consented_at(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("consented_at_client must be an ISO-8601 timestamp") from exc
+        return cleaned
+
+    @model_validator(mode="after")
+    def _require_explicit_consent(self) -> "ConversationConsentRequest":
+        if not self.consent_given:
+            raise ValueError(
+                "Explicit consent is required before any conversation recording can be created."
+            )
+        return self
+
+
+class ConversationConsentResponse(BaseModel):
+    id: int
+    consent_ref: str
+    outlet_code: str
+    client_request_id: str
+    consent_given: Literal[True] = True
+    consent_method: str
+    consent_text: str
+    consent_version: str
+    consented_at_client: str
+    received_at_server: str
+    note: Optional[str] = None
+    message: str
+
+
+class ConversationRecordingItem(BaseModel):
+    id: int
+    recording_ref: str
+    consent_id: int
+    consent_ref: str
+    visit_id: Optional[int] = None
+    bdm_code: str
+    outlet_code: str
+    client_request_id: str
+    mime_type: str
+    size_bytes: int
+    duration_seconds: float
+    captured_at_client: str
+    received_at_server: str
+    status: str
+    audio_available: bool
+    audio_endpoint: str
+    audio_purged_at: Optional[str] = None
+    created_at: str
+    limitation: str
+
+
+class ConversationTranscriptItem(BaseModel):
+    recording_id: int
+    transcript: str
+    transcript_original: str
+    translation: str
+    translation_original: str
+    language: str
+    language_label: str
+    provider: str
+    provider_label: str
+    is_mock: bool
+    is_edited: bool
+    translation_edited: bool
+    pii_redacted: bool
+    created_at: str
+    updated_at: str
+    notice: str
+
+
+class ConversationInsightItem(BaseModel):
+    id: int
+    category: ConversationInsightCategory
+    category_label: str
+    text: str
+    excerpt: str
+    topic: Optional[str] = None
+    order_index: int = 0
+
+
+class ConversationFieldSuggestionItem(BaseModel):
+    id: int
+    field_name: FieldSuggestionField
+    field_label: str
+    suggested_value: str
+    rationale: str
+    excerpt: str
+    status: FieldSuggestionStatus = "pending"
+    final_value: Optional[str] = None
+    reviewed_at: Optional[str] = None
+
+
+class ConversationFollowUpRecommendationItem(BaseModel):
+    id: int
+    kind: FollowUpRecommendationKind
+    kind_label: str
+    title: str
+    detail: str
+    rationale: str
+    excerpt: str
+    suggested_action: str
+    suggested_responsible: str
+    suggested_due_date: str
+    status: FollowUpRecommendationStatus = "pending"
+    final_action: Optional[str] = None
+    final_responsible: Optional[str] = None
+    final_due_date: Optional[str] = None
+    commitment_id: Optional[int] = None
+    reviewed_at: Optional[str] = None
+
+
+class ConversationAnalysisItem(BaseModel):
+    id: int
+    recording_id: int
+    provider: str
+    provider_label: str
+    is_mock: bool
+    summary: str
+    stale: bool
+    insights: list[ConversationInsightItem] = Field(default_factory=list)
+    suggestions: list[ConversationFieldSuggestionItem] = Field(default_factory=list)
+    follow_up_recommendations: list[ConversationFollowUpRecommendationItem] = Field(
+        default_factory=list
+    )
+    created_at: str
+    updated_at: str
+    limitation: str
+
+
+class ConversationRecordingDetailResponse(BaseModel):
+    recording: ConversationRecordingItem
+    consent: ConversationConsentResponse
+    transcript: Optional[ConversationTranscriptItem] = None
+    analysis: Optional[ConversationAnalysisItem] = None
+    limitations: list[str] = Field(default_factory=list)
+    message: str = ""
+    idempotent_replay: bool = False
+
+
+class ConversationTranscriptUpdateRequest(BaseModel):
+    transcript: Optional[str] = Field(default=None, max_length=20000)
+    translation: Optional[str] = Field(default=None, max_length=20000)
+
+    @model_validator(mode="after")
+    def _require_one_field(self) -> "ConversationTranscriptUpdateRequest":
+        if self.transcript is None and self.translation is None:
+            raise ValueError("Provide transcript and/or translation to update.")
+        if self.transcript is not None and not self.transcript.strip():
+            raise ValueError("Transcript cannot be blank.")
+        return self
+
+
+class ConversationTranscribeResponse(BaseModel):
+    recording: ConversationRecordingItem
+    transcript: ConversationTranscriptItem
+    message: str
+
+
+class ConversationTranscriptUpdateResponse(BaseModel):
+    recording: ConversationRecordingItem
+    transcript: ConversationTranscriptItem
+    message: str
+
+
+class ConversationAnalyzeResponse(BaseModel):
+    recording: ConversationRecordingItem
+    transcript: ConversationTranscriptItem
+    analysis: ConversationAnalysisItem
+    message: str
+
+
+class ConversationSuggestionReviewRequest(BaseModel):
+    status: Literal["accepted", "rejected"]
+    final_value: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("final_value")
+    @classmethod
+    def _clean_final_value(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_review(self) -> "ConversationSuggestionReviewRequest":
+        if self.status == "rejected" and self.final_value is not None:
+            raise ValueError("final_value is only used when accepting a suggestion")
+        return self
+
+
+class ConversationFollowUpRecommendationReviewRequest(BaseModel):
+    status: Literal["accepted", "rejected"]
+    final_action: Optional[str] = Field(default=None, max_length=300)
+    final_responsible: Optional[str] = Field(default=None, max_length=120)
+    final_due_date: Optional[date] = None
+
+    @field_validator("final_action", "final_responsible")
+    @classmethod
+    def _clean_recommendation_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_decision(self) -> "ConversationFollowUpRecommendationReviewRequest":
+        if self.status == "accepted":
+            if not self.final_action:
+                raise ValueError("final_action is required when accepting a follow-up recommendation")
+            if self.final_due_date is None:
+                raise ValueError("final_due_date is required when accepting a follow-up recommendation")
+        else:
+            if self.final_action is not None or self.final_responsible is not None or self.final_due_date is not None:
+                raise ValueError(
+                    "final_action, final_responsible and final_due_date are only used when accepting"
+                )
+        return self
+
+
+class ConversationDeleteResponse(BaseModel):
+    deleted: bool
+    recording_id: int
+    message: str
+
+
 class EvidenceSignal(BaseModel):
     signal: Literal[
         "outlet_qr",
@@ -1101,6 +1399,7 @@ class WorkflowVisitSummary(BaseModel):
     review_note: Optional[str] = None
     missing_photo_reason: Optional[str] = None
     missing_location_reason: Optional[str] = None
+    conversation: Optional[ConversationRecordingDetailResponse] = None
 
 
 class WorkflowVisitResponse(BaseModel):
@@ -1180,6 +1479,7 @@ class ManagerVisitItem(BaseModel):
     photos: list[VisitEvidenceItem] = Field(default_factory=list)
     missing_photo_reason: Optional[str] = None
     missing_location_reason: Optional[str] = None
+    conversation: Optional[ConversationRecordingDetailResponse] = None
     source_label: str = (
         "Structured visit recorded in this demo app; self-reported and not verified attendance"
     )
@@ -1223,6 +1523,109 @@ class ManagerAttentionOutlet(BaseModel):
     earliest_due_date: str
 
 
+class ManagerConversationSummary(BaseModel):
+    conversations_recorded: int = 0
+    visits_with_consent: int = 0
+    transcripts_available: int = 0
+    analyzed_conversations: int = 0
+    total_insights: int = 0
+    accepted_field_suggestions: int = 0
+    pending_field_suggestions: int = 0
+    rejected_field_suggestions: int = 0
+    accepted_follow_up_recommendations: int = 0
+    pending_follow_up_recommendations: int = 0
+    rejected_follow_up_recommendations: int = 0
+    conversation_open_follow_ups: int = 0
+    conversation_completed_follow_ups: int = 0
+    audio_purged_count: int = 0
+    disclosure: str = (
+        "Conversation recordings, transcripts, AI insights and AI suggestions are supporting "
+        "context only. They are not proof of attendance, a conversation, a sale, a payment or "
+        "authenticity. AI suggestions are labelled separately from BDM-confirmed visit fields."
+    )
+
+
+class ManagerInsightCategoryCount(BaseModel):
+    category: str
+    label: str
+    count: int
+    outlets_count: int
+    bdms_count: int
+
+
+class ManagerProductDemand(BaseModel):
+    product: str
+    mentions: int
+    outlets_count: int
+    bdms_count: int
+
+
+class ManagerRecurringIssue(BaseModel):
+    issue_key: str
+    label: str
+    count: int
+    outlets_count: int
+    bdms_count: int
+    example_excerpts: list[str] = Field(default_factory=list)
+
+
+class ManagerBdmConversationRow(BaseModel):
+    bdm_code: str
+    bdm_name: str
+    territory: Optional[str] = None
+    conversations: int = 0
+    transcribed: int = 0
+    analyzed: int = 0
+    insights: int = 0
+    accepted_field_suggestions: int = 0
+    accepted_follow_up_recommendations: int = 0
+    open_follow_ups: int = 0
+    completed_follow_ups: int = 0
+
+
+class ManagerOutletConversationRow(BaseModel):
+    outlet_code: str
+    outlet_name: str
+    outlet_display_name: str
+    town: Optional[str] = None
+    bdm_code: str
+    bdm_name: str
+    territory: Optional[str] = None
+    conversations: int = 0
+    insights: int = 0
+    opportunities: int = 0
+    pricing_objections: int = 0
+    stock_concerns: int = 0
+    product_enquiries: int = 0
+    competitor_mentions: int = 0
+    payment_discussions: int = 0
+    accepted_follow_ups: int = 0
+    open_follow_ups: int = 0
+
+
+class ManagerConversationItem(BaseModel):
+    visit_id: int
+    visit_ref: str
+    visit_date: str
+    bdm_code: str
+    bdm_name: str
+    territory: Optional[str] = None
+    outlet_code: str
+    outlet_name: str
+    outlet_display_name: str
+    town: Optional[str] = None
+    outcome_label: str
+    agreed_action: Optional[str] = None
+    responsible_person: Optional[str] = None
+    follow_up_date: Optional[str] = None
+    follow_ups: list[CommitmentItem] = Field(default_factory=list)
+    conversation: ConversationRecordingDetailResponse
+    record_note: str = (
+        "AI outputs are suggestions only and are labelled separately from BDM-confirmed visit fields. "
+        "A recording/transcript is not proof of attendance, a conversation, a sale or a payment."
+    )
+
+
 class ManagerSummaryResponse(BaseModel):
     business_date: str
     latest_reporting_month: Optional[str]
@@ -1254,3 +1657,14 @@ class ManagerSummaryResponse(BaseModel):
     structured_visits_duplicate_photo_warning: int = 0
     structured_visits_location_discrepancy: int = 0
     structured_visits_requiring_review: int = 0
+    conversation_summary: ManagerConversationSummary = Field(
+        default_factory=ManagerConversationSummary
+    )
+    conversation_insight_categories: list[ManagerInsightCategoryCount] = Field(default_factory=list)
+    conversation_product_demands: list[ManagerProductDemand] = Field(default_factory=list)
+    recurring_distributor_issues: list[ManagerRecurringIssue] = Field(default_factory=list)
+    conversation_by_bdm: list[ManagerBdmConversationRow] = Field(default_factory=list)
+    conversation_by_outlet: list[ManagerOutletConversationRow] = Field(default_factory=list)
+    conversations: list[ManagerConversationItem] = Field(default_factory=list)
+    conversations_truncated: bool = False
+    conversation_note: str = ""

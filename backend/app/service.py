@@ -8,7 +8,9 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
+from . import config
 from . import contracts as c
+from . import conversation_service as cv
 from . import evidence_service as ev
 from . import workflow_config as wc
 from .config import get_business_date_override
@@ -2610,6 +2612,8 @@ def _build_workflow_context(
     )
     assert len(prompts_raw) <= 5
     display = _display_name(outlet["name"], outlet["outlet_code"])
+    transcription_provider = config.get_transcription_provider_name()
+    intelligence_provider = config.get_intelligence_provider_name()
     return c.WorkflowContext(
         qr_payload=wc.qr_payload_for(outlet["outlet_code"]),
         qr_payload_format=wc.QR_PREFIX + "<outlet_code>",
@@ -2629,6 +2633,22 @@ def _build_workflow_context(
         ],
         evidence_limitations=wc.evidence_limitations(),
         suggested_follow_up_date=(business_day + timedelta(days=2)).isoformat(),
+        recording_consent_text=wc.RECORDING_CONSENT_TEXT,
+        recording_consent_version=wc.RECORDING_CONSENT_VERSION,
+        recording_notice=wc.RECORDING_NOTICE,
+        recording_retention_days=config.get_conversation_retention_days(),
+        transcription_provider=transcription_provider,
+        transcription_provider_label=(
+            wc.TRANSCRIPTION_PROVIDER_LABEL
+            if transcription_provider == "mock"
+            else transcription_provider
+        ),
+        intelligence_provider_label=(
+            wc.INTELLIGENCE_PROVIDER_LABEL
+            if intelligence_provider == "mock"
+            else intelligence_provider
+        ),
+        conversation_limitations=wc.AI_LIMITATIONS,
     )
 
 
@@ -2959,6 +2979,7 @@ def _workflow_visit_response(
         )
     else:
         saved_message = f"Visit {row['visit_ref']} saved in the persistent demo database."
+    conversation = cv.get_conversation_detail_for_visit(conn, int(row["id"]))
     summary = c.WorkflowVisitSummary(
         visit_id=row["id"],
         visit_ref=row["visit_ref"] or f"APP-{row['id']:05d}",
@@ -3011,6 +3032,7 @@ def _workflow_visit_response(
         missing_location_reason=(
             row["missing_location_reason"] if "missing_location_reason" in row.keys() else None
         ),
+        conversation=conversation,
     )
     return c.WorkflowVisitResponse(
         visit=_app_visit_item(row),
@@ -3074,6 +3096,15 @@ def create_workflow_visit(
         raise DomainValidationError(
             f"Follow-up date {payload.follow_up_date.isoformat()} cannot be before "
             f"the demo business date ({business_day.isoformat()})."
+        )
+
+    if payload.conversation_recording_id is not None:
+        cv.validate_recording_for_visit(
+            conn,
+            bdm_code=bdm_code,
+            outlet_code=outlet_code,
+            client_request_id=payload.client_request_id,
+            recording_id=payload.conversation_recording_id,
         )
 
     completed_ids: list[int] = []
@@ -3162,6 +3193,15 @@ def create_workflow_visit(
                     captured_at=photo_loc["location_captured_at"],
                 )
 
+        if payload.conversation_recording_id is not None:
+            cv.validate_recording_for_visit(
+                conn,
+                bdm_code=bdm_code,
+                outlet_code=outlet_code,
+                client_request_id=payload.client_request_id,
+                recording_id=payload.conversation_recording_id,
+            )
+
         flagged = any(
             erow["duplicate_status"] != "none" or erow["proximity_status"] == "outside_threshold"
             for erow in evidence_rows
@@ -3180,8 +3220,9 @@ def create_workflow_visit(
             "confirmation_method, qr_source, confirmation_qr_payload, manual_reason, "
             "location_status, location_latitude, location_longitude, location_accuracy_m, "
             "location_captured_at, missing_photo_reason, missing_location_reason, "
-            "acknowledgement_status, acknowledgement_ref, acknowledgement_note, review_status"
-            ") VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "acknowledgement_status, acknowledgement_ref, acknowledgement_note, review_status, "
+            "conversation_recording_id"
+            ") VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 bdm_code,
                 outlet_code,
@@ -3212,6 +3253,7 @@ def create_workflow_visit(
                 ack_ref,
                 ack_note,
                 review_status,
+                payload.conversation_recording_id,
             ),
         )
         visit_id = int(cursor.lastrowid)
@@ -3226,7 +3268,24 @@ def create_workflow_visit(
             )
             if updated.rowcount != 1:
                 raise DomainValidationError(f"Evidence {eid} could not be attached transactionally.")
-        if payload.agreed_action and payload.follow_up_date:
+        attached_recommendations: list[sqlite3.Row] = []
+        if payload.conversation_recording_id is not None:
+            attached_recommendations = cv.link_recording_to_visit_in_tx(
+                conn,
+                recording_id=payload.conversation_recording_id,
+                visit_id=visit_id,
+                bdm_code=bdm_code,
+                now_iso=now,
+            )
+        create_action_follow_up = bool(payload.agreed_action and payload.follow_up_date)
+        if create_action_follow_up and attached_recommendations:
+            target_due = payload.follow_up_date.isoformat()
+            if any(
+                item["description"] == payload.agreed_action and item["due_date"] == target_due
+                for item in attached_recommendations
+            ):
+                create_action_follow_up = False
+        if create_action_follow_up:
             ccur = conn.execute(
                 "INSERT INTO commitments(commitment_ref, bdm_code, outlet_code, "
                 "source_visit_id, description, due_date, status, created_at, updated_at, "
@@ -3900,6 +3959,15 @@ def get_manager_summary(
         )
     )
 
+    conversation_data = cv.build_manager_conversation_data(
+        conn,
+        visit_where_sql=visit_where_sql,
+        visit_params=visit_params,
+        business_day=business_day,
+        bdm_filter=bdm_filter,
+        territory_filter=territory_filter,
+    )
+
     return c.ManagerSummaryResponse(
         business_date=business_day.isoformat(),
         latest_reporting_month=latest_month,
@@ -3957,4 +4025,5 @@ def get_manager_summary(
         structured_visits_duplicate_photo_warning=duplicate_warning_count,
         structured_visits_location_discrepancy=location_discrepancy_count,
         structured_visits_requiring_review=requiring_review_count,
+        **conversation_data,
     )

@@ -100,3 +100,43 @@ def get_otp_hmac_key() -> bytes:
     # Local hackathon default. Production must inject a secret from a secret store.
     raw = os.getenv("OTP_HMAC_KEY", "").strip() or "visit-companion-demo-otp-key-not-for-production"
     return raw.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Conversation recording, transcription and AI analysis configuration
+# ---------------------------------------------------------------------------
+
+
+def get_conversation_audio_dir() -> Path:
+    """Private conversation-audio storage; never inside the frontend public tree."""
+    raw = os.getenv("CONVERSATION_AUDIO_DIR", "").strip()
+    if raw:
+        return Path(raw).resolve()
+    return (get_db_path().parent / "conversations").resolve()
+
+
+def get_conversation_max_upload_bytes() -> int:
+    return _int_env("CONVERSATION_AUDIO_MAX_UPLOAD_BYTES", 25 * 1024 * 1024, minimum=1024)
+
+
+def get_conversation_retention_days() -> int:
+    return _int_env("CONVERSATION_RETENTION_DAYS", 180, minimum=1)
+
+
+def get_conversation_max_duration_seconds() -> int:
+    return _int_env("CONVERSATION_MAX_DURATION_SECONDS", 3600, minimum=10)
+
+
+def get_transcription_provider_name() -> str:
+    return (os.getenv("TRANSCRIPTION_PROVIDER", "").strip() or "mock").lower()
+
+
+def get_intelligence_provider_name() -> str:
+    return (os.getenv("CONVERSATION_INTELLIGENCE_PROVIDER", "").strip() or "mock").lower()
+
+
+def get_conversation_pii_redaction_enabled() -> bool:
+    raw = os.getenv("CONVERSATION_PII_REDACTION", "").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return True

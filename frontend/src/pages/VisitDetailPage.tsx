@@ -5,6 +5,7 @@ import type { WorkflowVisitResponse } from "../types";
 import { formatShortDate, formatTimestamp } from "../utils";
 import { FollowUpCard } from "../components/FollowUpCard";
 import { VisitEvidenceList } from "../components/VisitEvidenceList";
+import { ConversationDetailCard } from "../components/ConversationDetailCard";
 import { EvidencePhotoCards } from "../components/EvidencePhotos";
 import {
   EmptyState,
@@ -215,6 +216,20 @@ export function VisitDetailPage() {
 
       <section className="section" aria-label="Evidence">
         <VisitEvidenceList evidence={summary.evidence} limitations={summary.limitations} />
+      </section>
+
+      <section className="section" aria-label="Conversation recording and AI context">
+        {summary.conversation ? (
+          <ConversationDetailCard
+            detail={summary.conversation}
+            viewer="bdm"
+            heading="Conversation recording & AI context (supporting only)"
+          />
+        ) : (
+          <p className="muted small">
+            No conversation recording, transcript or AI analysis is attached to this visit.
+          </p>
+        )}
       </section>
 
       <SectionHeading

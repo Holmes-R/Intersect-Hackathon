@@ -3920,3 +3920,339 @@ code {
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Conversation recording, AI review and manager conversation intelligence
+   --------------------------------------------------------------------------- */
+
+.conversation-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.conversation-panel .button-row,
+.conversation-review-panel .button-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conversation-consent-card,
+.conversation-recorder-card,
+.conversation-transcript-card,
+.conversation-analysis-card,
+.conversation-review-card {
+  display: grid;
+  gap: 12px;
+}
+
+.conversation-checkbox {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.conversation-checkbox input {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.conversation-consent-recorded {
+  display: grid;
+  gap: 8px;
+}
+
+.recorder-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.recorder-timer {
+  display: grid;
+  gap: 2px;
+}
+
+.recorder-timer-value {
+  font-size: 2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: #0f766e;
+}
+
+.recorder-language {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+.recorder-waveform {
+  display: block;
+  width: 100%;
+  height: 64px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.recorder-buttons {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.recorder-audio {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 6px;
+}
+
+.conversation-playback {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border, #cbd5e1);
+}
+
+.transcript-textarea {
+  min-height: 160px;
+  line-height: 1.45;
+}
+
+.ai-summary-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+}
+
+.insight-list,
+.suggestion-list,
+.recommendation-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.insight-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.insight-head,
+.suggestion-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.excerpt-quote {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid #14b8a6;
+  background: #f8fafc;
+  border-radius: 0 8px 8px 0;
+  display: grid;
+  gap: 2px;
+}
+
+.excerpt-quote p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  font-style: italic;
+}
+
+.suggestion-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.suggestion-card.suggestion-accepted {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.suggestion-card.suggestion-rejected {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  opacity: 0.86;
+}
+
+.suggestion-card.suggestion-pending {
+  border-color: #fcd34d;
+}
+
+.block-title {
+  display: block;
+}
+
+.ai-applied-list {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.ai-applied-list .plain-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.conversation-detail-card {
+  display: grid;
+  gap: 12px;
+}
+
+.conversation-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.conversation-detail-head h3 {
+  margin: 2px 0 4px;
+}
+
+.conversation-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.conversation-meta-grid dt {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.conversation-meta-grid dd {
+  margin: 2px 0 0;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.conversation-transcript-view,
+.conversation-analysis-view {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border, #cbd5e1);
+}
+
+.conversation-quote-block {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.conversation-quote-block p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conversation-save-summary {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.conversation-review-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.conversation-category-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.conversation-category-tile {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.conversation-category-tile .stat-value {
+  font-size: 1.5rem;
+}
+
+.manager-two-col {
+  display: grid;
+  gap: 16px;
+}
+
+.conversation-issue-card {
+  display: grid;
+  gap: 8px;
+}
+
+.manager-conversation-panel {
+  display: grid;
+  gap: 10px;
+}
+
+@media (min-width: 900px) {
+  .manager-two-col {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .recorder-timer-value {
+    font-size: 1.7rem;
+  }
+
+  .conversation-detail-head {
+    flex-direction: column;
+  }
+
+  .workflow-stepper {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+}

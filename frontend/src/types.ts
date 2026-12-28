@@ -31,7 +31,44 @@ export type AcknowledgementStatus =
   | "expired";
 export type ReviewStatus = "unreviewed" | "needs_review" | "reviewed_ok" | "reviewed_concern";
 export type QrSource = "camera_scan" | "demo_alternative" | "manual_entry";
-export type WorkflowStep = "confirm" | "conversation" | "follow_up";
+export type WorkflowStep =
+  | "confirm"
+  | "consent"
+  | "record"
+  | "transcribe"
+  | "insights"
+  | "review"
+  | "follow_up";
+export type ConversationInsightCategory =
+  | "customer_requirement"
+  | "sales_opportunity"
+  | "product_enquiry"
+  | "stock_concern"
+  | "pricing_objection"
+  | "competitor_mention"
+  | "payment_collection"
+  | "order_interest"
+  | "customer_feedback"
+  | "commitment"
+  | "follow_up";
+export type FieldSuggestionStatus = "pending" | "accepted" | "rejected";
+export type FieldSuggestionField =
+  | "outcome"
+  | "outcome_note"
+  | "blocker"
+  | "order_interest"
+  | "collection_discussion"
+  | "collection_note"
+  | "agreed_action"
+  | "responsible_person"
+  | "follow_up_date";
+export type FollowUpRecommendationKind =
+  | "pricing"
+  | "model_availability"
+  | "payment_commitment"
+  | "another_visit"
+  | "distributor_escalation";
+export type FollowUpRecommendationStatus = "pending" | "accepted" | "rejected";
 export type DueState = "overdue" | "due_today" | "upcoming" | "completed";
 export type BillingMonthState = "recorded" | "explicit_zero" | "no_recorded_billing";
 export type TerritoryStatus =
@@ -493,6 +530,14 @@ export interface WorkflowContext {
   collection_discussion_options: WorkflowLabeledOption[];
   evidence_limitations: string[];
   suggested_follow_up_date: string;
+  recording_consent_text: string;
+  recording_consent_version: string;
+  recording_notice: string;
+  recording_retention_days: number;
+  transcription_provider: string;
+  transcription_provider_label: string;
+  intelligence_provider_label: string;
+  conversation_limitations: string[];
 }
 
 export interface QrValidateRequest {
@@ -548,6 +593,181 @@ export interface WorkflowVisitCreateRequest {
   otp_challenge_ref?: string | null;
   missing_photo_reason?: string | null;
   missing_location_reason?: string | null;
+  conversation_recording_id?: number | null;
+}
+
+export interface ConversationConsentRequest {
+  outlet_code: string;
+  client_request_id: string;
+  consent_given: boolean;
+  consent_method: "verbal" | "written";
+  consented_at_client: string;
+  note?: string | null;
+}
+
+export interface ConversationConsentResponse {
+  id: number;
+  consent_ref: string;
+  outlet_code: string;
+  client_request_id: string;
+  consent_given: true;
+  consent_method: string;
+  consent_text: string;
+  consent_version: string;
+  consented_at_client: string;
+  received_at_server: string;
+  note: string | null;
+  message: string;
+}
+
+export interface ConversationRecordingItem {
+  id: number;
+  recording_ref: string;
+  consent_id: number;
+  consent_ref: string;
+  visit_id: number | null;
+  bdm_code: string;
+  outlet_code: string;
+  client_request_id: string;
+  mime_type: string;
+  size_bytes: number;
+  duration_seconds: number;
+  captured_at_client: string;
+  received_at_server: string;
+  status: string;
+  audio_available: boolean;
+  audio_endpoint: string;
+  audio_purged_at: string | null;
+  created_at: string;
+  limitation: string;
+}
+
+export interface ConversationTranscriptItem {
+  recording_id: number;
+  transcript: string;
+  transcript_original: string;
+  translation: string;
+  translation_original: string;
+  language: string;
+  language_label: string;
+  provider: string;
+  provider_label: string;
+  is_mock: boolean;
+  is_edited: boolean;
+  translation_edited: boolean;
+  pii_redacted: boolean;
+  created_at: string;
+  updated_at: string;
+  notice: string;
+}
+
+export interface ConversationInsightItem {
+  id: number;
+  category: ConversationInsightCategory;
+  category_label: string;
+  text: string;
+  excerpt: string;
+  topic: string | null;
+  order_index: number;
+}
+
+export interface ConversationFieldSuggestionItem {
+  id: number;
+  field_name: FieldSuggestionField;
+  field_label: string;
+  suggested_value: string;
+  rationale: string;
+  excerpt: string;
+  status: FieldSuggestionStatus;
+  final_value: string | null;
+  reviewed_at: string | null;
+}
+
+export interface ConversationFollowUpRecommendationItem {
+  id: number;
+  kind: FollowUpRecommendationKind;
+  kind_label: string;
+  title: string;
+  detail: string;
+  rationale: string;
+  excerpt: string;
+  suggested_action: string;
+  suggested_responsible: string;
+  suggested_due_date: string;
+  status: FollowUpRecommendationStatus;
+  final_action: string | null;
+  final_responsible: string | null;
+  final_due_date: string | null;
+  commitment_id: number | null;
+  reviewed_at: string | null;
+}
+
+export interface ConversationAnalysisItem {
+  id: number;
+  recording_id: number;
+  provider: string;
+  provider_label: string;
+  is_mock: boolean;
+  summary: string;
+  stale: boolean;
+  insights: ConversationInsightItem[];
+  suggestions: ConversationFieldSuggestionItem[];
+  follow_up_recommendations: ConversationFollowUpRecommendationItem[];
+  created_at: string;
+  updated_at: string;
+  limitation: string;
+}
+
+export interface ConversationRecordingDetailResponse {
+  recording: ConversationRecordingItem;
+  consent: ConversationConsentResponse;
+  transcript: ConversationTranscriptItem | null;
+  analysis: ConversationAnalysisItem | null;
+  limitations: string[];
+  message: string;
+  idempotent_replay: boolean;
+}
+
+export interface ConversationTranscriptUpdateRequest {
+  transcript?: string;
+  translation?: string;
+}
+
+export interface ConversationTranscribeResponse {
+  recording: ConversationRecordingItem;
+  transcript: ConversationTranscriptItem;
+  message: string;
+}
+
+export interface ConversationTranscriptUpdateResponse {
+  recording: ConversationRecordingItem;
+  transcript: ConversationTranscriptItem;
+  message: string;
+}
+
+export interface ConversationAnalyzeResponse {
+  recording: ConversationRecordingItem;
+  transcript: ConversationTranscriptItem;
+  analysis: ConversationAnalysisItem;
+  message: string;
+}
+
+export interface ConversationSuggestionReviewRequest {
+  status: "accepted" | "rejected";
+  final_value?: string | null;
+}
+
+export interface ConversationFollowUpRecommendationReviewRequest {
+  status: "accepted" | "rejected";
+  final_action?: string | null;
+  final_responsible?: string | null;
+  final_due_date?: string | null;
+}
+
+export interface ConversationDeleteResponse {
+  deleted: boolean;
+  recording_id: number;
+  message: string;
 }
 
 export interface CaptureSessionRequest {
@@ -730,6 +950,7 @@ export interface WorkflowVisitSummary {
   review_note: string | null;
   missing_photo_reason: string | null;
   missing_location_reason: string | null;
+  conversation: ConversationRecordingDetailResponse | null;
 }
 
 export interface WorkflowVisitResponse {
@@ -931,6 +1152,7 @@ export interface ManagerVisitItem {
   photos: VisitEvidenceItem[];
   missing_photo_reason: string | null;
   missing_location_reason: string | null;
+  conversation: ConversationRecordingDetailResponse | null;
   source_label: string;
   record_type: "structured_demo_visit";
 }
@@ -964,6 +1186,102 @@ export interface ManagerAttentionOutlet {
   earliest_due_date: string;
 }
 
+export interface ManagerConversationSummary {
+  conversations_recorded: number;
+  visits_with_consent: number;
+  transcripts_available: number;
+  analyzed_conversations: number;
+  total_insights: number;
+  accepted_field_suggestions: number;
+  pending_field_suggestions: number;
+  rejected_field_suggestions: number;
+  accepted_follow_up_recommendations: number;
+  pending_follow_up_recommendations: number;
+  rejected_follow_up_recommendations: number;
+  conversation_open_follow_ups: number;
+  conversation_completed_follow_ups: number;
+  audio_purged_count: number;
+  disclosure: string;
+}
+
+export interface ManagerInsightCategoryCount {
+  category: string;
+  label: string;
+  count: number;
+  outlets_count: number;
+  bdms_count: number;
+}
+
+export interface ManagerProductDemand {
+  product: string;
+  mentions: number;
+  outlets_count: number;
+  bdms_count: number;
+}
+
+export interface ManagerRecurringIssue {
+  issue_key: string;
+  label: string;
+  count: number;
+  outlets_count: number;
+  bdms_count: number;
+  example_excerpts: string[];
+}
+
+export interface ManagerBdmConversationRow {
+  bdm_code: string;
+  bdm_name: string;
+  territory: string | null;
+  conversations: number;
+  transcribed: number;
+  analyzed: number;
+  insights: number;
+  accepted_field_suggestions: number;
+  accepted_follow_up_recommendations: number;
+  open_follow_ups: number;
+  completed_follow_ups: number;
+}
+
+export interface ManagerOutletConversationRow {
+  outlet_code: string;
+  outlet_name: string;
+  outlet_display_name: string;
+  town: string | null;
+  bdm_code: string;
+  bdm_name: string;
+  territory: string | null;
+  conversations: number;
+  insights: number;
+  opportunities: number;
+  pricing_objections: number;
+  stock_concerns: number;
+  product_enquiries: number;
+  competitor_mentions: number;
+  payment_discussions: number;
+  accepted_follow_ups: number;
+  open_follow_ups: number;
+}
+
+export interface ManagerConversationItem {
+  visit_id: number;
+  visit_ref: string;
+  visit_date: string;
+  bdm_code: string;
+  bdm_name: string;
+  territory: string | null;
+  outlet_code: string;
+  outlet_name: string;
+  outlet_display_name: string;
+  town: string | null;
+  outcome_label: string;
+  agreed_action: string | null;
+  responsible_person: string | null;
+  follow_up_date: string | null;
+  follow_ups: CommitmentItem[];
+  conversation: ConversationRecordingDetailResponse;
+  record_note: string;
+}
+
 export interface ManagerSummaryResponse {
   business_date: string;
   latest_reporting_month: string | null;
@@ -995,6 +1313,15 @@ export interface ManagerSummaryResponse {
   structured_visits_duplicate_photo_warning: number;
   structured_visits_location_discrepancy: number;
   structured_visits_requiring_review: number;
+  conversation_summary: ManagerConversationSummary;
+  conversation_insight_categories: ManagerInsightCategoryCount[];
+  conversation_product_demands: ManagerProductDemand[];
+  recurring_distributor_issues: ManagerRecurringIssue[];
+  conversation_by_bdm: ManagerBdmConversationRow[];
+  conversation_by_outlet: ManagerOutletConversationRow[];
+  conversations: ManagerConversationItem[];
+  conversations_truncated: boolean;
+  conversation_note: string;
 }
 
 export interface HealthResponse {

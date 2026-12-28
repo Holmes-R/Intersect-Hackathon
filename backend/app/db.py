@@ -146,7 +146,8 @@ CREATE TABLE IF NOT EXISTS app_visits (
     acknowledgement_note TEXT,
     review_status TEXT NOT NULL DEFAULT 'unreviewed',
     review_note TEXT,
-    reviewed_at TEXT
+    reviewed_at TEXT,
+    conversation_recording_id INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_visits_bdm
@@ -330,6 +331,145 @@ CREATE TABLE IF NOT EXISTS simulated_otp_deliveries (
 
 CREATE INDEX IF NOT EXISTS idx_sim_deliveries_challenge
     ON simulated_otp_deliveries(challenge_ref, id);
+
+-- Conversation recording consent, private audio, transcript, AI analysis and
+-- BDM review/approval trail. All tables are additive user-owned demo data.
+CREATE TABLE IF NOT EXISTS conversation_consents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    consent_ref TEXT NOT NULL UNIQUE,
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    client_request_id TEXT NOT NULL,
+    consent_given INTEGER NOT NULL CHECK (consent_given = 1),
+    consent_method TEXT NOT NULL,
+    consent_text TEXT NOT NULL,
+    consent_version TEXT NOT NULL,
+    consented_at_client TEXT NOT NULL,
+    received_at_server TEXT NOT NULL,
+    note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_consents_bdm_client
+    ON conversation_consents(bdm_code, client_request_id);
+
+CREATE TABLE IF NOT EXISTS conversation_recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_ref TEXT NOT NULL UNIQUE,
+    consent_id INTEGER NOT NULL REFERENCES conversation_consents(id),
+    visit_id INTEGER REFERENCES app_visits(id),
+    bdm_code TEXT NOT NULL REFERENCES bdms(bdm_code),
+    outlet_code TEXT NOT NULL REFERENCES outlets(outlet_code),
+    client_request_id TEXT NOT NULL,
+    client_recording_id TEXT NOT NULL,
+    storage_name TEXT NOT NULL UNIQUE,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+    duration_seconds REAL NOT NULL CHECK (duration_seconds > 0),
+    sha256 TEXT NOT NULL,
+    captured_at_client TEXT NOT NULL,
+    received_at_server TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'uploaded',
+    audio_purged_at TEXT,
+    language_hint TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (bdm_code, client_request_id, client_recording_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_recordings_visit
+    ON conversation_recordings(visit_id);
+CREATE INDEX IF NOT EXISTS idx_conversation_recordings_bdm
+    ON conversation_recordings(bdm_code, outlet_code);
+
+CREATE TABLE IF NOT EXISTS conversation_transcripts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_id INTEGER NOT NULL UNIQUE REFERENCES conversation_recordings(id),
+    transcript_original TEXT NOT NULL,
+    transcript_edited TEXT NOT NULL,
+    translation_original TEXT NOT NULL,
+    translation_edited TEXT NOT NULL,
+    language TEXT NOT NULL,
+    language_label TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_label TEXT NOT NULL,
+    is_mock INTEGER NOT NULL DEFAULT 1,
+    is_edited INTEGER NOT NULL DEFAULT 0,
+    translation_edited_flag INTEGER NOT NULL DEFAULT 0,
+    pii_redacted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_analyses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_id INTEGER NOT NULL REFERENCES conversation_recordings(id),
+    visit_id INTEGER REFERENCES app_visits(id),
+    provider TEXT NOT NULL,
+    provider_label TEXT NOT NULL,
+    is_mock INTEGER NOT NULL DEFAULT 1,
+    summary TEXT NOT NULL,
+    transcript_hash TEXT NOT NULL,
+    stale INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_analyses_recording
+    ON conversation_analyses(recording_id, id);
+
+CREATE TABLE IF NOT EXISTS conversation_insights (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id INTEGER NOT NULL REFERENCES conversation_analyses(id),
+    category TEXT NOT NULL,
+    category_label TEXT NOT NULL,
+    text TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    topic TEXT,
+    order_index INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_insights_analysis
+    ON conversation_insights(analysis_id, order_index);
+
+CREATE TABLE IF NOT EXISTS conversation_field_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id INTEGER NOT NULL REFERENCES conversation_analyses(id),
+    field_name TEXT NOT NULL,
+    field_label TEXT NOT NULL,
+    suggested_value TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+    final_value TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (analysis_id, field_name)
+);
+
+CREATE TABLE IF NOT EXISTS conversation_follow_up_recommendations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id INTEGER NOT NULL REFERENCES conversation_analyses(id),
+    kind TEXT NOT NULL,
+    kind_label TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    suggested_action TEXT NOT NULL,
+    suggested_responsible TEXT NOT NULL,
+    suggested_due_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+    final_action TEXT,
+    final_responsible TEXT,
+    final_due_date TEXT,
+    commitment_id INTEGER REFERENCES commitments(id),
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_recommendations_analysis
+    ON conversation_follow_up_recommendations(analysis_id, id);
 """
 
 
@@ -371,6 +511,7 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("review_status", "TEXT NOT NULL DEFAULT 'unreviewed'"),
         ("review_note", "TEXT"),
         ("reviewed_at", "TEXT"),
+        ("conversation_recording_id", "INTEGER"),
     ],
     "commitments": [
         ("responsible_person", "TEXT"),

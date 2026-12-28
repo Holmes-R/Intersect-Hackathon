@@ -10,6 +10,35 @@ from typing import Any, Optional
 
 QR_PREFIX = "VC1|OUTLET|"
 
+RECORDING_CONSENT_VERSION = "demo-consent-v1"
+RECORDING_CONSENT_TEXT = (
+    "I confirm that I informed the shopkeeper/participant that this conversation will be "
+    "recorded on this device for visit follow-up and manager review, and that they gave "
+    "explicit consent before recording started. Recording can be stopped or deleted at any time."
+)
+RECORDING_NOTICE = (
+    "Conversation audio is optional and recorded only after explicit consent. Audio is stored "
+    "privately on the local server, is never sent to an external service by this demo, and is "
+    "transcribed with a clearly labelled deterministic local demo provider. A recording, "
+    "transcript or AI output is supporting context only and is not proof of attendance, "
+    "a sale, a payment or authenticity."
+)
+TRANSCRIPTION_PROVIDER_LABEL = (
+    "Deterministic local demo transcriber — not real speech recognition"
+)
+INTELLIGENCE_PROVIDER_LABEL = (
+    "Deterministic local rule-based demo analysis — not a production LLM"
+)
+
+AI_LIMITATIONS: list[str] = [
+    "AI transcriptions, translations, insights, suggestions and follow-up recommendations are AI-generated and may be incomplete or wrong. They are not verified facts.",
+    "In the local demo configuration the transcription provider is deterministic and does not perform real speech recognition. The BDM must review and edit the transcript before relying on it.",
+    "Every extracted insight, field suggestion and follow-up recommendation cites a transcript excerpt; missing information is not invented and no order, payment or commitment is verified.",
+    "AI field suggestions are applied only after BDM review/edit/acceptance. BDM-confirmed visit fields are stored separately from AI suggestions.",
+    "Recordings and transcripts are private to the owning demo BDM and authorised manager view; demo authentication headers are spoofable and are not production access control.",
+    "Phone numbers and email addresses are automatically masked in stored transcripts/translations where PII redaction is enabled.",
+]
+
 CONVERSATION_TEMPLATE_ID = "proposed-field-visit-v1"
 CONVERSATION_TEMPLATE_NAME = "Proposed field-visit conversation template"
 CONVERSATION_TEMPLATE_NOTICE = (
@@ -101,6 +130,7 @@ GLOBAL_LIMITATIONS: list[str] = [
     "Order interest is not a fulfilled order or confirmed sale.",
     "Collection discussion is not verified payment, and no outstanding balance is calculated because the source data contains no receivables records.",
     "Imported historical visits remain separate, self-reported records and are not modified by this workflow.",
+    "Conversation recordings, transcripts, AI insights and AI suggestions are supporting context only; they are not proof of attendance, a conversation, a sale, a payment or authenticity. AI outputs require BDM review and confirmation.",
 ]
 
 QR_LABEL_NOTE = (
