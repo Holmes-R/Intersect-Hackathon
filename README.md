@@ -1,54 +1,94 @@
 # Visit Companion
 
-A mobile-first hackathon prototype for a Business Development Manager (BDM) at an iPhone distributor in Tamil Nadu. BDMs need to decide which outlets to visit, understand recent recorded sales, capture a conversation and turn it into a follow-up. Managers need to see those commitments and review the supporting evidence. The supplied historical visit log is self-reported and cannot establish attendance.
+**A mobile-first field visit assistant for iPhone distributors in Tamil Nadu.**
 
-## Reviewer quick start (15-minute target)
+Visit Companion helps Business Development Managers (BDMs) decide which outlets to visit, understand recorded billing, capture conversations and track commitments. Managers can review activity and supporting evidence.
 
-**Prerequisites:** Docker Engine or Docker Desktop running, Docker Compose v2-compatible CLI (check `docker compose version`), free local port 8080, and internet access on first build to pull base images and install locked dependencies. No payment, API key, Python or Node installation is needed for Docker. Allow time for initial image downloads; the 15-minute target is not a measured cold-build guarantee.
+[Quick start](#quick-start) · [Demo walkthrough](#demo-walkthrough) · [Workflow](#workflow) · [Data and recommendations](#data-and-recommendations) · [Limitations](#limitations) · [Testing](#testing) · [Submission](#submission-checklist)
 
-From the repository root, where `docker-compose.yml` and `Dataset/` are located:
+## Quick start
+
+### Prerequisites
+
+- Docker Engine or Docker Desktop running, with Docker Compose v2-compatible CLI (`docker compose version`).
+- Local port **8080** available.
+- Internet access for the first build (base images and locked dependencies).
+
+No API key, payment, host Python or Node installation is required.
+
+From the repository root:
 
 ```bash
 docker compose up --build
 ```
 
-Wait for API health and nginx startup, then open [http://localhost:8080](http://localhost:8080). For background mode add `-d`. The browser should be on the same computer; the demo defaults to a loopback-only port. No external deployment is claimed.
+Open **[http://localhost:8080](http://localhost:8080)** after the API becomes healthy and nginx starts.
 
-Quick demo:
+> **Reviewer target:** 15 minutes. Cold-build timing has not been measured. The default port is bound to loopback; no public deployment is claimed.
 
-1. Select **BDM012 — Yuvaraj, Salem**. The demo clock defaults to 1 Aug 2026 and the latest billing month to Jul 2026.
-2. In My Day, find OA0008, add it to the plan, open its brief and inspect the reason and billing comparison.
-3. Record visit. Use the matching demo QR or manual confirmation with a reason. Photo and location are optional. Record only a consenting role-play participant or enter manual notes. Use the example **DEMO DATA** in [DEMO-SCRIPT.md](DEMO-SCRIPT.md).
-4. Review/edit the conversation and confirm an agreed action, responsible person and follow-up date. Save and open Follow-ups, then Manager → Field activity or Conversations.
-5. Help is available from the app header and [Help Center](http://localhost:8080/docs) in English and Tamil. API reference: [Swagger](http://localhost:8080/api/docs). If an older app is already open, save/sync any drafts, reload after the rebuild and close/reopen old tabs if necessary. Do not clear site data while visits are queued.
+## Demo walkthrough
 
-All new conversation notes, recordings, commitments and acknowledgements in this prototype are **demo data**. The supplied CSV entries remain separate. Do not enter real customer conversations or personal data.
+The demo clock is **1 Aug 2026**, with billing reported through **Jul 2026**.
 
-## Implemented workflow
+| Step | What to do |
+| --- | --- |
+| 1. Select BDM | Choose **BDM012 — Yuvaraj, Salem**. |
+| 2. Plan a visit | Find **OA0008** in My Day and add it to the plan. |
+| 3. Read the brief | Inspect the recommendation, monthly billing and last recorded visit. |
+| 4. Record a visit | Confirm by demo QR or manual reason. Photo and GPS are optional. Record with consent or enter manual notes. |
+| 5. Save an action | Review suggestions, confirm a commitment, responsible person and follow-up date. |
+| 6. Review | Open Follow-ups, then Manager → Field activity or Conversations. |
 
-- Demo BDM selection; territory-scoped My Day suggestions, manual search, configurable rules, persistent plan, reorder and dismiss/restore.
-- Outlet brief with master record, six-month billing, comparison, previous visit (historical/unverified), follow-ups and practical sales prompts.
-- Outlet confirmation via validated static QR, labelled demo QR alternative, or manual reason. Optional live camera photo and a single browser location reading; optional simulated shopkeeper OTP.
-- Consent-gated microphone recording with pause/resume/stop and playback; Analyze Conversation uses a local **scripted mock transcript** and rule-based extraction, then BDM review/edit. Manual notes always remain available. Accepting suggestions is voluntary. Mock transcription is not speech recognition.
-- Save structured outcome and commitment; follow-ups can be completed or rescheduled with reasons. Manager displays structured visits and imported history separately, evidence flags, review notes, conversation context and data quality.
-- Offline production app shell and previously saved briefs, local draft and visit outbox. Manual completed visits can be queued and retried with the original request ID. Media uploads, QR validation, OTP, plan edits and standalone follow-up edits require connectivity. Browser storage is unencrypted and can be evicted.
+Use the [five-minute demo script](DEMO-SCRIPT.md) for a ready-to-record walkthrough.
 
-## Data import and normalization
+> **Demo data only:** All newly entered conversations, recordings, commitments and acknowledgements are fictional demo records, separate from the supplied historical CSVs. Do not enter real customer conversations or personal data.
 
-FastAPI / SQLite backend, React / TypeScript / Vite frontend, nginx reverse proxy. Compose mounts the four CSVs read-only, stores SQLite and evidence under the named `visit_data` volume, and builds all application assets locally. No external AI or SMS provider is called by the default configuration.
+**Need help?** Open [Help Center](http://localhost:8080/docs) (English/Tamil) from the header, or [interactive API documentation](http://localhost:8080/api/docs). If an older app is open, save and sync drafts before reloading or closing old tabs. Never clear site data while visits are queued.
 
-| Source file | Rows | Handling |
+## Workflow
+
+| Area | Implemented functionality |
+| --- | --- |
+| My Day | Territory-scoped suggestions, configurable rules, manual search, persistent plan, reorder, dismiss and restore. |
+| Outlet brief | Master record, six-month billing, comparison, self-reported historical visit, commitments and sales prompts. |
+| Confirmation | Static QR validation, demo QR alternative, manual reason, optional live camera and one location reading, simulated OTP. |
+| Conversation | Consent, microphone recording, pause/resume/stop, playback, scripted mock transcription, rule-based extraction, editable suggestions and manual notes. |
+| Follow-ups | Structured outcome and commitment, completion or rescheduling with reasons. |
+| Manager | Separate new visits and historical logs, evidence flags, review notes, conversation context and data quality. |
+
+**Offline support:** The production shell and previously opened briefs can be cached. Manual completed visits can be queued and retried with their original request ID. Drafts are kept locally. Media uploads, QR validation, OTP, plan edits and standalone follow-up changes require connectivity. Browser storage is unencrypted and may be evicted.
+
+### Architecture
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React, TypeScript, Vite |
+| Backend | FastAPI |
+| Storage | SQLite and private demo media in the `visit_data` named volume |
+| Runtime | Docker Compose, nginx reverse proxy |
+| Source data | Four read-only CSVs in `Dataset/` |
+
+All application assets build locally. The default configuration calls no external AI or SMS provider.
+
+## Data and recommendations
+
+### Source data
+
+| CSV | Rows | Purpose |
 | --- | ---: | --- |
-| bdms.csv | 12 | BDM code, normalized territory |
-| outlets.csv | 820 | Outlet code, normalized type/town/status/contact/date/credit terms, coordinate validation |
-| billing-monthly.csv | 2,142 | Unique outlet + month; recorded units/value |
-| visit-log.csv | 5,904 | Join by BDM and outlet codes; historical logs only |
+| `bdms.csv` | 12 | BDM identities and territories |
+| `outlets.csv` | 820 | Outlet master, contact, location and credit terms |
+| `billing-monthly.csv` | 2,142 | Recorded units and value by outlet/month |
+| `visit-log.csv` | 5,904 | Self-reported historical visits |
 
-Raw values are preserved alongside normalized values. Supported date formats are explicit, phone numbers are strings, known town aliases map to canonical names, and invalid/missing values are flagged. 23 suspected duplicates remain separate; 9 missing outlet names are flagged. Territory assignment assumes normalized town matches normalized BDM territory (all 820 assigned in supplied files). Unmatched or multiply assigned towns are unassigned. An unchanged composite file hash skips repeat imports; forced imports refresh source-owned rows and preserve recorded visits, commitments and plans.
+- Raw values are preserved alongside normalized values. Dates use explicit supported formats, phones remain strings and known town aliases are standardized.
+- Missing or invalid values are flagged. **23 suspected duplicates remain separate**, and **9 missing outlet names** are flagged.
+- Territory assignment assumes normalized town matches normalized BDM territory. All 820 supplied outlets are assigned. Unmatched or multiply assigned towns remain unassigned.
+- An unchanged composite file hash skips re-import. Forced import refreshes source-owned data while preserving recorded visits, commitments and plans.
 
-### OA0008 source comparison
+### OA0008 — example insight
 
-`Dataset/billing-monthly.csv`, Sri Krishna Communications, Salem:
+Sri Krishna Communications, Salem. Source: `Dataset/billing-monthly.csv`.
 
 | Month | Units | Recorded billing (INR) |
 | --- | ---: | ---: |
@@ -59,52 +99,62 @@ Raw values are preserved alongside normalized values. Supported date formats are
 | Jun 2026 | 51 | 3,162,000 |
 | Jul 2026 | 33 | 2,607,000 |
 
-June to July = −18 units, or 18 ÷ 51 × 100 = **35.3% decline** (rounded). Ask about stock gaps, demand or pricing. The decline alone does not establish a cause. Latest imported visit V03223, 29 Jul 2026, is self-reported. Billing is recorded sales, not receivables.
+**Insight:** June to July decreased by 18 units (35.3%, rounded).
 
-## Recommendation rules
+**Suggested action:** Ask about stock availability, demand or pricing. The cause is unknown. The latest imported visit, V03223 on 29 Jul 2026, is self-reported. Billing does not establish receivables.
 
-Default My Day thresholds (configurable per BDM):
+### Recommendation rules
+
+My Day uses configurable, deterministic rules per BDM.
 
 | Rule | Points |
-| --- | --- |
-| Open follow-up overdue / due today / within 7 days | 100 / 80 / 60 |
-| Prior billing but no records in latest 3 months | 70 |
-| Latest two comparable months decline ≥25% with positive earlier units | 75 |
-| Top 25% territory recorded value and no visit / gap >30 days | 70 / 65 |
+| --- | ---: |
+| Open follow-up overdue / due today / due within 7 days | 100 / 80 / 60 |
+| Prior billing, no records in latest three months | 70 |
+| Unit decline ≥25% between the latest two reporting months with recorded rows and positive earlier units | 75 |
+| Top 25% of territory by recorded value, no visit / gap >30 days | 70 / 65 |
 | No supplied billing history | 50 |
 
-Points are summed. Reactivation suggestions precede follow-up-only suggestions; higher score first within groups. The BDM can override or dismiss recommendations. Outlet-level sales advice prioritizes the earliest open follow-up, then prompts an order-history check when billing is missing, a restart/refill discussion for explicit zero or decline, and replenishment for recorded demand. These are questions, not predicted sales or automatic orders. The older `/api/outlets` queue uses separate legacy scoring; My Day uses the rules above.
+Points are summed. Reactivation opportunities come first, then higher scores within each group. BDMs can override or dismiss suggestions.
 
-## Assumptions, limitations and evidence
+Outlet advice prioritizes the earliest open follow-up, checks order history when billing is missing, prompts a restart/refill discussion on explicit zero or decline, and suggests replenishment for recorded demand. These prompts neither forecast sales nor create automatic orders. The older `/api/outlets` queue uses separate legacy scoring.
 
-- Six reported months (Feb–Jul 2026); demo business date derives from the data snapshot. No billing row means unknown, not zero. Explicit zeros remain distinct. No outstanding balance or payment is calculated from billing or credit days.
-- Demo identity uses spoofable BDM headers. Territory views are scoped by assigned territory, with previously linked outlets accessible where supported. Manager is a shared demo view. No production authentication or role enforcement.
-- Static QR checks match the label payload to the outlet. Manual confirmation records the user's reason. Neither proves presence.
-- Photo capture and duplicate hash/dHash flags may aid review, but do not prevent replay, injection, manipulation or collusion. GPS is device-reported, optional, potentially spoofable and imprecise near adjacent outlets. Missing outlet coordinates yield no distance. Missing/denied location never fabricates coordinates.
-- Imported visits, new conversation notes and order interest are self-reported. Simulated OTP is not real owner authentication. No real SMS, orders, payments or external AI calls. Mock transcript and analysis are demo suggestions, not a factual transcript of the recorded speech.
-- Private server storage and retention are implemented for demo media. No production security certification; use only fictional, consented role-play. The API default audio limit is 25 MiB, photo 5 MiB; nginx accepts up to 32 MiB including multipart overhead. Increasing the API limit beyond that also requires changing nginx.
-- No automatic duplicate merging, route optimization, demand prediction, fraud verdict, receivables calculation, background offline media sync, notifications or real ERP integration. These require reliable business data, validation or production infrastructure beyond the scope.
+See [data handling and scoring](docs/DATA_HANDLING.md) for the complete rules.
 
-## Next steps
+## Limitations
 
-Pilot with a few BDMs to validate the workflow and rules; add real access control and audit, verified receivables and inventory data, validated speech/AI providers with consent safeguards, verified outlet master data and secure offline media/sync. Keep human review of suggestions and evidence.
+### Data and evidence
 
-## Commands and safe reset
+| Signal | What it supports | Limitation |
+| --- | --- | --- |
+| Billing | Recorded sales, Feb–Jul 2026 | Missing row is unknown, not zero. Billing and credit days cannot establish debt. |
+| QR / manual | Label match or BDM's stated reason | Does not prove physical attendance. |
+| Photo | Supporting visual context and duplicate hash/dHash review flags | Replay, injection, manipulation and collusion remain possible. |
+| GPS | Optional approximate device location | May be spoofed or inaccurate near adjacent shops. Missing coordinates produce no distance; missing/denied location never invents coordinates. |
+| Historical logs | Recorded past activity | Self-reported, unverified attendance. |
+| OTP | Simulated owner acknowledgement | No real SMS or owner authentication. |
+| Conversation | BDM-reviewed notes and supporting context | Mock transcript is scripted, not speech recognition. Extraction is rule-based, not a production LLM. New notes and order interest are self-reported. |
 
-| Task | Command |
-| --- | --- |
-| Stop while retaining visits and imports | `docker compose down` |
-| Restart retaining data | `docker compose up --build -d` |
-| Force import without deleting visits | `FORCE_REIMPORT=1 docker compose up -d --force-recreate api` |
-| Logs | `docker compose logs -f api web` |
-| Health | `curl http://localhost:8080/api/health` |
-| Separate fresh reviewer database and port | `WEB_PORT=8081 docker compose -p visit-reviewer up --build -d` |
+### Demo security and privacy
 
-The separate project uses its own volume and browser origin. Open [http://localhost:8081](http://localhost:8081). If that project already exists, choose a new project name and unused port. To stop it and preserve its data, run `WEB_PORT=8081 docker compose -p visit-reviewer down`. To reset only that expendable review project, first confirm it contains no wanted records or pending browser drafts, then run `WEB_PORT=8081 docker compose -p visit-reviewer down -v` and start it again. **Never use `down -v` on your existing project unless you intend to erase its visits and media.** CSVs are not modified. Keep browser drafts until synced.
+- Demo headers are spoofable. BDM territory and supported linked-outlet scopes are enforced, but Manager is shared. Production authentication and role enforcement are absent.
+- Private media storage and retention exist for the demo. No production security certification. Use only fictional, consented role-play.
+- Default API upload limits: audio **25 MiB**, photo **5 MiB**. nginx accepts **32 MiB** including multipart overhead. Raising the API limit beyond that requires nginx changes.
+- No real orders, payments, SMS or external AI calls.
 
-## Tests and optional local development
+### Deliberately out of scope
 
-With Python 3.12 and Node 22 (matching Docker):
+Automatic duplicate merging, route optimization, demand forecasts, fraud verdicts, receivable calculations, offline media background sync, notifications and real ERP integration require verified data, field validation or production infrastructure.
+
+### Next steps
+
+Pilot with BDMs, validate rules and outlet master data, add real access control and audit, verified receivables and inventory, validated speech/AI providers with consent safeguards, and secure offline media sync. Retain human review of suggestions and evidence.
+
+## Testing
+
+### Running tests locally
+
+Python 3.12 and Node 22 match the Docker build.
 
 ```bash
 cd backend
@@ -112,19 +162,74 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest -q
+
 cd ../frontend
 npm ci
 npm test
 npm run build
 ```
 
-The backend tests use temporary databases and source CSVs. The build runs TypeScript checking and Vite bundling. No separate lint script/config or Python static type-check configuration is supplied. For manual development, from backend run `DATASET_DIR=../Dataset DATABASE_PATH=./data/visit_companion.db uvicorn app.main:app --port 8000` (startup imports the dataset). From frontend run `npm run dev` and open http://localhost:5173. The production offline worker is not installed in Vite dev mode.
+Backend tests use temporary databases and source CSVs. The frontend build runs TypeScript checking and Vite bundling. No dedicated lint or Python static type-check configuration is supplied.
 
-See [review verification](docs/REVIEW-VERIFICATION.md) for the current pass, checks run and environment limitations. [Data handling](docs/DATA_HANDLING.md) and [API reference](docs/API.md) provide engineering detail. [AI usage](AI-USAGE.md) and [five-minute demo script](DEMO-SCRIPT.md) support submission.
+See the [reviewer verification record](docs/REVIEW-VERIFICATION.md) for executed checks, historical results and blocked checks. Docker startup and a full physical-device walkthrough still require rehearsal.
+
+### Optional development mode
+
+Backend (from `backend/`, with the environment activated):
+
+```bash
+DATASET_DIR=../Dataset DATABASE_PATH=./data/visit_companion.db uvicorn app.main:app --port 8000
+```
+
+Startup imports the dataset. In another terminal, from `frontend/`:
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173). The production offline worker is not installed in Vite dev mode.
+
+## Maintenance and safe reset
+
+| Task | Command |
+| --- | --- |
+| Stop, retain data | `docker compose down` |
+| Rebuild / restart in background | `docker compose up --build -d` |
+| Force CSV import, retain visits | `FORCE_REIMPORT=1 docker compose up -d --force-recreate api` |
+| View logs | `docker compose logs -f api web` |
+| Health check | `curl http://localhost:8080/api/health` |
+
+### Start a clean reviewer instance
+
+```bash
+WEB_PORT=8081 docker compose -p visit-reviewer up --build -d
+```
+
+Open [http://localhost:8081](http://localhost:8081). This project uses a separate volume and browser origin. If it already exists, choose an unused project name and port.
+
+Stop while retaining records:
+
+```bash
+WEB_PORT=8081 docker compose -p visit-reviewer down
+```
+
+> **Destructive reset:** Only after confirming the isolated reviewer project contains no wanted records or unsynced drafts, run `WEB_PORT=8081 docker compose -p visit-reviewer down -v`, then start it again. Never use `down -v` on your existing project unless you intend to erase its visits and media. Source CSVs are unaffected.
+
+## Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [Demo script](DEMO-SCRIPT.md) | Five-minute video walkthrough |
+| [AI usage disclosure](AI-USAGE.md) | AI contributions, actual correction and human validation |
+| [Reviewer verification](docs/REVIEW-VERIFICATION.md) | Tests executed, environment blockers and rehearsal |
+| [Data handling](docs/DATA_HANDLING.md) | Import, normalization, evidence, scoring and scope |
+| [API reference](docs/API.md) | Routes, authentication and request contracts |
 
 ## Submission checklist
 
-- Review this working tree and verify the one-command Docker startup on a Docker-capable machine.
-- Record the approximately five-minute video using the demo script; use fictional conversation content.
-- Provide the final GitHub repository URL and live URL if required by the hackathon. No public deployment or remote push performed in this pass.
-- Confirm any outstanding hackathon submission requirements and the AI-tool history noted in AI-USAGE.md.
+- [ ] Review the working tree and rehearse the documented Docker startup.
+- [ ] Record the five-minute demo video using fictional conversation data.
+- [ ] Provide the final GitHub repository URL and live URL, where required.
+- [ ] Confirm the earlier AI-tool history and outstanding hackathon requirements.
+
+No public deployment or remote push is claimed.

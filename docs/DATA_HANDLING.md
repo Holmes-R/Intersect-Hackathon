@@ -1,5 +1,19 @@
 # Data handling, normalization and scoring rules
 
+[Back to README](../README.md) · [API reference](API.md)
+
+## Contents
+
+| Topic | Sections |
+| --- | --- |
+| Source data | [Identifiers](#1-sources-and-identifiers), [normalization](#2-normalization-rules), [territory](#3-territory-assignment-assumption), [duplicates](#4-suspected-duplicate-outlets), [import issues](#5-import-conflicts-orphans-and-issues) |
+| Billing and visits | [Billing](#6-billing-semantics), [historical vs demo visits](#7-visits-imported-vs-demo-recorded), [guided workflow](#7a-guided-field-visit-workflow-configuration-and-evidence) |
+| Evidence and review | [Camera, location and OTP](#7a-i-visit-verification-camera-evidence-duplicate-hashes-location-and-simulated-otp), [conversation and AI](#7a-ii-conversation-recording-transcription-ai-insights-and-privacy), [manager metrics](#7b-manager-field-activity-definitions-and-denominators) |
+| Planning and persistence | [Business date](#8-business-date-and-as-of-data), [persistence](#9-persistence-and-import-lifecycle), [My Day rules](#10-my-day-planning-rules-plan-dismissals-and-override), [legacy scoring](#11-priority-scoring-details) |
+| Boundaries | [Access scope](#12-access-scope-enforcement-demo), [limitations](#13-deliberate-limitations) |
+
+> Imported CSVs remain unchanged. New visits and conversations are demo records; missing data remains unknown.
+
 This document records exactly how the four supplied CSVs are interpreted, what is stored, and which assumptions the prototype makes. The source files in `Dataset/` are input only and are never modified.
 
 ## 1. Sources and identifiers
@@ -134,45 +148,132 @@ The central field workflow (confirm outlet → record conversation/outcome → s
 
 ## 7a-i. Visit verification: camera evidence, duplicate hashes, location and simulated OTP
 
-- **Live camera photos:** the standard workflow captures frames from `navigator.mediaDevices.getUserMedia` into `bdm_photo` (“BDM photo with visible outlet signage”) or `shop_evidence` (“Shop evidence”). No gallery/file input is offered, and no face/facial/biometric recognition is performed. The browser may use front/rear selection where supported. Capture only produces a preview; the photo is stored only after the BDM attaches it via an authenticated upload. Raw preview blobs are not put in the draft/localStorage; draft recovery stores attached evidence metadata/IDs. Leaving the workflow or unmounting stops camera tracks.
-- **Capture session and private storage:** `POST /api/capture-sessions` issues an opaque random token bound to BDM, outlet and draft `client_request_id`, expiring after `CAPTURE_SESSION_TTL_SECONDS` (default 600). Only its SHA-256 hash is stored. Uploads validate the token/scope, declared MIME (`image/jpeg`, `image/png`, `image/webp`), Pillow decode, max bytes (`EVIDENCE_MAX_UPLOAD_BYTES`, default 5 MiB) and max 40 MP. Files are written under `EVIDENCE_DIR` (Docker: `/data/evidence`) with server-generated UUID names and original MIME extension; path containment is verified. No public static route serves them; `GET /api/evidence/{id}/image` requires the owning demo BDM (`X-Demo-BDM`) or demo manager header (`X-Demo-Manager`), returns `private, no-store` and `nosniff`.
-- **Timestamps:** client `captured_at` is stored separately from server `received_at_server`; location reading timestamp is stored separately. Business/planning dates and follow-up due dates use the demo business date, while evidence capture/receipt and OTP expiry/use timestamps use the actual server/client clocks. The UI labels both clocks.
-- **Duplicate detection:** SHA-256 over exact uploaded bytes detects exact duplicates across all stored evidence (same visit/outlet/other BDM); exact bytes only. A 64-bit dHash (9×8 grayscale LANCZOS downsample, adjacent-pixel comparison) detects similar images, including resized/recompressed copies within the configured Hamming threshold (`PHASH_SIMILARITY_THRESHOLD`, default 6). Matches are stored as `exact_duplicate` or `similar_image` with match references and counted in the evidence response; both are **review flags, not proof of fraud**. Crops, edits, screenshots of other screens or novel-looking reuses may not be detected. Per BDM/draft/`client_capture_id`, uploads are idempotent on retry and return the existing record.
-- **Location and proximity:** if the BDM permits it, one `getCurrentPosition` reading is taken during photo capture (high accuracy, no continuous watch). Stored fields: lat/lng, accuracy metres, reading timestamp. Missing/denied/unavailable location is recorded without inventing coordinates. When stored outlet latitude/longitude exist, Haversine distance is computed; accuracy > `MAX_USABLE_ACCURACY_M` (default 100 m) → `poor_accuracy`; if `distance - accuracy <= PROXIMITY_THRESHOLD_M` (default 150 m) → `within_threshold`, otherwise `outside_threshold` (a review flag). Missing outlet coordinates → `missing_outlet_coordinates`, never invented. GPS is approximate and cannot distinguish adjacent outlets sharing a wall; being outside the threshold is not proof of fraud.
-- **Shopkeeper OTP acknowledgement (simulated provider):** backend generates a random 4-digit code using `secrets`, stores only `HMAC-SHA256(OTP_HMAC_KEY, challenge_ref:otp)`, and binds the challenge to BDM, outlet, draft `client_request_id` and the SHA-256 of the canonical conversation summary displayed to the shopkeeper. Defaults: 5-minute expiry, 5 attempts, 30-second resend cooldown, 4 sends per visit; resend/summary change invalidates prior pending/verified-unused challenges; a verified code is single-use and marked `used_at` on save. A verified code can only be consumed by the matching BDM/outlet/draft/summary; cross-visit/outlet/BDM reuse is rejected. Missing/unusable registered outlet phone produces `contact_unavailable` and no OTP. The OTP is never returned to the BDM interface, logs or visit response; only a masked phone is shown.
-- **Simulated vs real:** the only provider implemented is `SimulatedOtpProvider`, which writes simulated messages to `simulated_otp_deliveries` for the separate `/simulated-shopkeeper` screen (`GET /api/simulated-shopkeeper/inbox`). This is clearly labelled as a local simulation; no SMS/WhatsApp is sent and no real owner is contacted. A successful match is recorded as `simulated_acknowledged` / “Simulated owner acknowledgement”, distinct from a hypothetical real-provider `owner_acknowledged`. Even a real OTP would only show that someone with the registered contact shared a code for the shown summary; it does not prove attendance or a conversation. OTP is offered only for `conversation_completed`; unsuccessful visits save without it and reject `otp_challenge_ref`.
-- **Save-time resolution:** inside the visit-save transaction the server ignores any client-supplied status and derives `acknowledgement_status` (`not_requested`, `pending`, `simulated_acknowledged`, `owner_acknowledged`, `not_acknowledged`, `contact_unavailable`, `expired`) from the bound challenge and current summary hash. Pending/expired/unavailable/unverified never blocks saving.
-- **Manager review:** duplicate (`duplicate_status != none`) or `outside_threshold` proximity evidence sets the visit to `needs_review`; manager PATCH review saves `reviewed_ok` or `reviewed_concern` plus required note/timestamp. No automatic penalty, combined score or fraud determination is produced.
-- **Retention/privacy:** `EVIDENCE_RETENTION_DAYS` (default 365) removes old evidence rows/files on API startup. Retention is a local demo control, not a production legal policy. Evidence contains imagery and location metadata; avoid capturing bystanders/faces unnecessarily. Logs do not include OTP codes or image bytes. Demo headers are spoofable; no production auth or encryption at rest exists.
+### Live camera photos
+
+the standard workflow captures frames from `navigator.mediaDevices.getUserMedia` into `bdm_photo` (“BDM photo with visible outlet signage”) or `shop_evidence` (“Shop evidence”). No gallery/file input is offered, and no face/facial/biometric recognition is performed. The browser may use front/rear selection where supported. Capture only produces a preview; the photo is stored only after the BDM attaches it via an authenticated upload. Raw preview blobs are not put in the draft/localStorage; draft recovery stores attached evidence metadata/IDs. Leaving the workflow or unmounting stops camera tracks.
+
+### Capture session and private storage
+
+`POST /api/capture-sessions` issues an opaque random token bound to BDM, outlet and draft `client_request_id`, expiring after `CAPTURE_SESSION_TTL_SECONDS` (default 600). Only its SHA-256 hash is stored. Uploads validate the token/scope, declared MIME (`image/jpeg`, `image/png`, `image/webp`), Pillow decode, max bytes (`EVIDENCE_MAX_UPLOAD_BYTES`, default 5 MiB) and max 40 MP. Files are written under `EVIDENCE_DIR` (Docker: `/data/evidence`) with server-generated UUID names and original MIME extension; path containment is verified. No public static route serves them; `GET /api/evidence/{id}/image` requires the owning demo BDM (`X-Demo-BDM`) or demo manager header (`X-Demo-Manager`), returns `private, no-store` and `nosniff`.
+
+### Timestamps
+
+client `captured_at` is stored separately from server `received_at_server`; location reading timestamp is stored separately. Business/planning dates and follow-up due dates use the demo business date, while evidence capture/receipt and OTP expiry/use timestamps use the actual server/client clocks. The UI labels both clocks.
+
+### Duplicate detection
+
+SHA-256 over exact uploaded bytes detects exact duplicates across all stored evidence (same visit/outlet/other BDM); exact bytes only. A 64-bit dHash (9×8 grayscale LANCZOS downsample, adjacent-pixel comparison) detects similar images, including resized/recompressed copies within the configured Hamming threshold (`PHASH_SIMILARITY_THRESHOLD`, default 6). Matches are stored as `exact_duplicate` or `similar_image` with match references and counted in the evidence response; both are **review flags, not proof of fraud**. Crops, edits, screenshots of other screens or novel-looking reuses may not be detected. Per BDM/draft/`client_capture_id`, uploads are idempotent on retry and return the existing record.
+
+### Location and proximity
+
+if the BDM permits it, one `getCurrentPosition` reading is taken during photo capture (high accuracy, no continuous watch). Stored fields: lat/lng, accuracy metres, reading timestamp. Missing/denied/unavailable location is recorded without inventing coordinates. When stored outlet latitude/longitude exist, Haversine distance is computed; accuracy > `MAX_USABLE_ACCURACY_M` (default 100 m) → `poor_accuracy`; if `distance - accuracy <= PROXIMITY_THRESHOLD_M` (default 150 m) → `within_threshold`, otherwise `outside_threshold` (a review flag). Missing outlet coordinates → `missing_outlet_coordinates`, never invented. GPS is approximate and cannot distinguish adjacent outlets sharing a wall; being outside the threshold is not proof of fraud.
+
+### Shopkeeper OTP acknowledgement (simulated provider)
+
+backend generates a random 4-digit code using `secrets`, stores only `HMAC-SHA256(OTP_HMAC_KEY, challenge_ref:otp)`, and binds the challenge to BDM, outlet, draft `client_request_id` and the SHA-256 of the canonical conversation summary displayed to the shopkeeper. Defaults: 5-minute expiry, 5 attempts, 30-second resend cooldown, 4 sends per visit; resend/summary change invalidates prior pending/verified-unused challenges; a verified code is single-use and marked `used_at` on save. A verified code can only be consumed by the matching BDM/outlet/draft/summary; cross-visit/outlet/BDM reuse is rejected. Missing/unusable registered outlet phone produces `contact_unavailable` and no OTP. The OTP is never returned to the BDM interface, logs or visit response; only a masked phone is shown.
+
+### Simulated vs real
+
+the only provider implemented is `SimulatedOtpProvider`, which writes simulated messages to `simulated_otp_deliveries` for the separate `/simulated-shopkeeper` screen (`GET /api/simulated-shopkeeper/inbox`). This is clearly labelled as a local simulation; no SMS/WhatsApp is sent and no real owner is contacted. A successful match is recorded as `simulated_acknowledged` / “Simulated owner acknowledgement”, distinct from a hypothetical real-provider `owner_acknowledged`. Even a real OTP would only show that someone with the registered contact shared a code for the shown summary; it does not prove attendance or a conversation. OTP is offered only for `conversation_completed`; unsuccessful visits save without it and reject `otp_challenge_ref`.
+
+### Save-time resolution
+
+inside the visit-save transaction the server ignores any client-supplied status and derives `acknowledgement_status` (`not_requested`, `pending`, `simulated_acknowledged`, `owner_acknowledged`, `not_acknowledged`, `contact_unavailable`, `expired`) from the bound challenge and current summary hash. Pending/expired/unavailable/unverified never blocks saving.
+
+### Manager review
+
+duplicate (`duplicate_status != none`) or `outside_threshold` proximity evidence sets the visit to `needs_review`; manager PATCH review saves `reviewed_ok` or `reviewed_concern` plus required note/timestamp. No automatic penalty, combined score or fraud determination is produced.
+
+### Retention/privacy
+
+`EVIDENCE_RETENTION_DAYS` (default 365) removes old evidence rows/files on API startup. Retention is a local demo control, not a production legal policy. Evidence contains imagery and location metadata; avoid capturing bystanders/faces unnecessarily. Logs do not include OTP codes or image bytes. Demo headers are spoofable; no production auth or encryption at rest exists.
+
 
 ## 7a-ii. Conversation recording, transcription, AI insights and privacy
 
 The guided workflow adds an optional, consent-gated conversation intelligence sequence before outcome/follow-up review: **Confirm outlet → Obtain consent → Record conversation → Transcribe → Extract business insights → Review & edit → Confirm follow-up action & save**. Manual notes remain the fallback at every step.
 
-- **Consent gate:** explicit consent (verbal or written, optional note, consent text/version, client timestamp/server receipt) is stored via `POST /api/conversations/consent` bound to the selected BDM, outlet and visit draft `client_request_id`. No recording can be uploaded without a stored consent for the same BDM/outlet/draft (`422` otherwise). Consent must be confirmed in the UI before `getUserMedia` starts. Recording is optional; skip continues to manual fields.
-- **Recording controls & failures:** the browser uses `MediaRecorder` on the live microphone with start/pause/resume/stop, elapsed timer and live waveform, local playback after stop, and delete. Permission denial, missing microphone, unsupported browser/context, recorder errors and interrupted tracks (ended audio track) show explicit messages and keep manual continuation available; an interrupted capture keeps the partial audio for review or deletion. Draft metadata is stored in browser `localStorage` as part of the existing refresh-recovery draft; raw audio blobs stay in page memory until upload succeeds and are not stored in localStorage.
-- **Private storage & authorization:** uploaded audio is validated (allowed audio MIME types, non-empty, ≤ `CONVERSATION_AUDIO_MAX_UPLOAD_BYTES` default 25 MiB, finite positive duration ≤ `CONVERSATION_MAX_DURATION_SECONDS` default 3600 s, client timestamp) and stored outside frontend/public paths under `CONVERSATION_AUDIO_DIR` (default `/data/conversations` in Docker, with generated filenames and path containment checks). `GET /api/conversations/recordings/{id}` and `/audio` require the owning demo BDM (`X-Demo-BDM`) or the demo manager header (`X-Demo-Manager: 1`); audio is returned with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Logs avoid audio content and sensitive PII. Recordings are never sent to external services by this demo.
-- **Idempotency & draft binding:** upload is idempotent per `(bdm_code, client_request_id, client_recording_id)`; replay returns the existing record without duplicating bytes/rows. The recording stays bound to the draft and is attached to the saved visit via `WorkflowVisitCreateRequest.conversation_recording_id`; saving validates consent, BDM, outlet, draft and that it is not already attached to another visit.
-- **Transcription provider:** pluggable interface in `backend/app/conversation_ai.py` (`TRANSCRIPTION_PROVIDER`, default `mock`). The mock provider selects one of scripted Tamil/English/Tanglish conversations deterministically from `sha256(audio_bytes)`, stores the original output separately, masks Indian mobile numbers as `[PHONE]` and email addresses as `[EMAIL]` when `CONVERSATION_PII_REDACTION` is enabled (default on), and labels itself **“not real speech recognition”**. It performs no actual speech-to-text. BDM edits are stored via `PATCH /transcript` (`is_edited`/`translation_edited`), and a transcript text change marks existing AI analysis `stale` until re-extracted.
-- **AI intelligence provider:** pluggable interface (`CONVERSATION_INTELLIGENCE_PROVIDER`, default `mock` deterministic local rule-based extractor — labelled **not a production LLM**). It extracts summary, customer requirements, sales opportunities, product/model enquiries, stock concerns, pricing objections, competitor mentions, payment/collection discussions, order interest, customer feedback, commitments and follow-ups, plus workflow field suggestions and follow-up recommendations. Every insight/suggestion/recommendation must cite an excerpt that actually occurs in the reviewed transcript; when the transcript lacks a fact, nothing is invented. Outputs carry provider label/limitation and are stored separately from BDM-confirmed visit fields.
-- **Review & approval:** field suggestions are `pending` until the BDM accepts (optionally editing `final_value`, validated against allowed outcome/order-interest/collection options and business date rules) or rejects; accepted values populate editable visit form fields, but only the values saved with the visit are BDM-confirmed. Follow-up recommendations can be accepted (edited action/responsible/due date ≥ demo business date) or rejected; acceptance creates/updates one persistent open `commitments` row, which attaches to the saved visit and avoids duplicating a visit follow-up when action + due date match. Rejected/pending suggestions create no confirmed data.
-- **Deletion & retention:** `DELETE /api/conversations/recordings/{id}` removes audio bytes, transcript, analysis, insights, suggestions and recommendations, clears any visit link, and keeps BDM-confirmed visit fields and follow-ups (and consent rows only if unreferenced). Startup retention (`CONVERSATION_RETENTION_DAYS`, default 180) deletes audio bytes older than the window and marks `audio_purged_at` / `status = audio_purged`; transcript/analysis metadata may remain, labelled. This is a demo-local retention control, not a legal policy.
-- **Honesty & scope:** recordings/transcripts/AI outputs are supporting context only, not proof of attendance, a conversation, a sale, a payment or authenticity. AI suggestions are always labelled separately from BDM-confirmed data. Manager conversation review and aggregates (categories, product demands, recurring issues, by-BDM/by-outlet counts, open/completed conversation follow-ups) are filtered to recordings attached to visits in scope using the latest analysis per recording/visit. Like the rest of this demo, `X-Demo-BDM`/`X-Demo-Manager` are spoofable headers with no production access control or encryption at rest; production requires real auth/authorization, encryption/key management, provider authorisation, broader privacy controls and legal review for recording consent.
+### Consent gate
+
+explicit consent (verbal or written, optional note, consent text/version, client timestamp/server receipt) is stored via `POST /api/conversations/consent` bound to the selected BDM, outlet and visit draft `client_request_id`. No recording can be uploaded without a stored consent for the same BDM/outlet/draft (`422` otherwise). Consent must be confirmed in the UI before `getUserMedia` starts. Recording is optional; skip continues to manual fields.
+
+### Recording controls & failures
+
+the browser uses `MediaRecorder` on the live microphone with start/pause/resume/stop, elapsed timer and live waveform, local playback after stop, and delete. Permission denial, missing microphone, unsupported browser/context, recorder errors and interrupted tracks (ended audio track) show explicit messages and keep manual continuation available; an interrupted capture keeps the partial audio for review or deletion. Draft metadata is stored in browser `localStorage` as part of the existing refresh-recovery draft; raw audio blobs stay in page memory until upload succeeds and are not stored in localStorage.
+
+### Private storage & authorization
+
+uploaded audio is validated (allowed audio MIME types, non-empty, ≤ `CONVERSATION_AUDIO_MAX_UPLOAD_BYTES` default 25 MiB, finite positive duration ≤ `CONVERSATION_MAX_DURATION_SECONDS` default 3600 s, client timestamp) and stored outside frontend/public paths under `CONVERSATION_AUDIO_DIR` (default `/data/conversations` in Docker, with generated filenames and path containment checks). `GET /api/conversations/recordings/{id}` and `/audio` require the owning demo BDM (`X-Demo-BDM`) or the demo manager header (`X-Demo-Manager: 1`); audio is returned with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Logs avoid audio content and sensitive PII. Recordings are never sent to external services by this demo.
+
+### Idempotency & draft binding
+
+upload is idempotent per `(bdm_code, client_request_id, client_recording_id)`; replay returns the existing record without duplicating bytes/rows. The recording stays bound to the draft and is attached to the saved visit via `WorkflowVisitCreateRequest.conversation_recording_id`; saving validates consent, BDM, outlet, draft and that it is not already attached to another visit.
+
+### Transcription provider
+
+pluggable interface in `backend/app/conversation_ai.py` (`TRANSCRIPTION_PROVIDER`, default `mock`). The mock provider selects one of scripted Tamil/English/Tanglish conversations deterministically from `sha256(audio_bytes)`, stores the original output separately, masks Indian mobile numbers as `[PHONE]` and email addresses as `[EMAIL]` when `CONVERSATION_PII_REDACTION` is enabled (default on), and labels itself **“not real speech recognition”**. It performs no actual speech-to-text. BDM edits are stored via `PATCH /transcript` (`is_edited`/`translation_edited`), and a transcript text change marks existing AI analysis `stale` until re-extracted.
+
+### AI intelligence provider
+
+pluggable interface (`CONVERSATION_INTELLIGENCE_PROVIDER`, default `mock` deterministic local rule-based extractor — labelled **not a production LLM**). It extracts summary, customer requirements, sales opportunities, product/model enquiries, stock concerns, pricing objections, competitor mentions, payment/collection discussions, order interest, customer feedback, commitments and follow-ups, plus workflow field suggestions and follow-up recommendations. Every insight/suggestion/recommendation must cite an excerpt that actually occurs in the reviewed transcript; when the transcript lacks a fact, nothing is invented. Outputs carry provider label/limitation and are stored separately from BDM-confirmed visit fields.
+
+### Review & approval
+
+field suggestions are `pending` until the BDM accepts (optionally editing `final_value`, validated against allowed outcome/order-interest/collection options and business date rules) or rejects; accepted values populate editable visit form fields, but only the values saved with the visit are BDM-confirmed. Follow-up recommendations can be accepted (edited action/responsible/due date ≥ demo business date) or rejected; acceptance creates/updates one persistent open `commitments` row, which attaches to the saved visit and avoids duplicating a visit follow-up when action + due date match. Rejected/pending suggestions create no confirmed data.
+
+### Deletion & retention
+
+`DELETE /api/conversations/recordings/{id}` removes audio bytes, transcript, analysis, insights, suggestions and recommendations, clears any visit link, and keeps BDM-confirmed visit fields and follow-ups (and consent rows only if unreferenced). Startup retention (`CONVERSATION_RETENTION_DAYS`, default 180) deletes audio bytes older than the window and marks `audio_purged_at` / `status = audio_purged`; transcript/analysis metadata may remain, labelled. This is a demo-local retention control, not a legal policy.
+
+### Honesty & scope
+
+recordings/transcripts/AI outputs are supporting context only, not proof of attendance, a conversation, a sale, a payment or authenticity. AI suggestions are always labelled separately from BDM-confirmed data. Manager conversation review and aggregates (categories, product demands, recurring issues, by-BDM/by-outlet counts, open/completed conversation follow-ups) are filtered to recordings attached to visits in scope using the latest analysis per recording/visit. Like the rest of this demo, `X-Demo-BDM`/`X-Demo-Manager` are spoofable headers with no production access control or encryption at rest; production requires real auth/authorization, encryption/key management, provider authorisation, broader privacy controls and legal review for recording consent.
+
 
 ## 7b. Manager field activity: definitions and denominators
 
 The Manager screen is a shared demo view (`GET /api/manager/summary`, unscoped, no production access control) with explicit demo manager image access and review note writes. Its **Field activity** tab filters by `bdm_code`, normalized `territory`, `outlet_code`, conversation `outcome`, `acknowledgement_status`, `review_status`, and inclusive `date_from`/`date_to`; unknown filter values or a reversed range return `422`. BDM/territory/outlet/date filters apply to structured visit `visit_date`, imported historical `visit_date`, and commitment `due_date`; outcome/acknowledgement/review filters apply to structured visits only. With no filters selected, all dates are included.
 
-- **Structured visits recorded:** count of rows in `app_visits` in filter (new guided-workflow demo records only). Imported historical visits are never mixed into this total; they are counted separately as `historical_visits_imported_in_scope` and labelled self-reported/unverified. Earlier demo visits without a workflow outcome appear under a separate `legacy_no_workflow_outcome` category.
-- **"Visit recorded" is not "visit verified":** structured rows are self-reported demo records; no attendance, conversation, QR, location or payment verification is claimed.
-- **Outcome breakdown:** counts of structured visits by workflow outcome plus any legacy/unknown outcome bucket. Shares use `structured_visits_recorded` in the filtered scope as the denominator (rounded to one decimal place, so they may not total exactly 100%); when the denominator is 0 shares are `null`/shown as `—`.
-- **Open commitments:** open follow-up commitments whose due date is in the filter, including overdue ones; completed commitments are excluded. **Overdue commitments** are the subset with `due_date < demo business date`.
-- **Outlets needing attention:** outlets with at least one open commitment due on or before the demo business date (overdue or due today) within the selected filters. This is a follow-up visibility flag, not a risk score or accusation. Outlet cards also show the count of all open commitments in filter.
-- **Structured visit list limit:** up to the 200 most recent matching structured visits are returned; `structured_visits_recorded` remains the full count and `structured_visits_truncated` is shown when the list is truncated.
-- **Evidence detail:** expanding a structured visit shows the agreed action, responsible person, follow-up date, created follow-ups and the same separately labelled evidence signals as the visit detail page (outlet QR or manual confirmation, browser location, self-reported record), each with its limitation.
-- **Evidence overview and review:** filtered counts report visits with photo, location captured, simulated/real owner acknowledgement, pending acknowledgement, duplicate photo warning, location discrepancy and visits requiring review. Expanded visits show authorised photo images, client/server timestamps, accuracy/distance/proximity/duplicate details, OTP acknowledgement status, missing-evidence reasons, independent evidence signals, and a manager review form. Review flags are prompts for human review, not fraud convictions, and no automatic BDM penalty is applied.
-- **No performance scoring:** the view does not compute leaderboards from raw visit counts, automatic penalties, combined trust scores, fraud accusations, revenue attribution from visits, route optimisation or AI-generated sales advice.
-- **Offline visits:** localStorage holds the draft per BDM/outlet and pending payload per BDM/request ID. Replays use the original BDM and request ID. The server deduplicates by that pair. Transient failures remain queued, permanent failures require review, and successful sync removes the matching draft and queue entry.
+### Structured visits recorded
+
+count of rows in `app_visits` in filter (new guided-workflow demo records only). Imported historical visits are never mixed into this total; they are counted separately as `historical_visits_imported_in_scope` and labelled self-reported/unverified. Earlier demo visits without a workflow outcome appear under a separate `legacy_no_workflow_outcome` category.
+
+### "Visit recorded" is not "visit verified"
+
+structured rows are self-reported demo records; no attendance, conversation, QR, location or payment verification is claimed.
+
+### Outcome breakdown
+
+counts of structured visits by workflow outcome plus any legacy/unknown outcome bucket. Shares use `structured_visits_recorded` in the filtered scope as the denominator (rounded to one decimal place, so they may not total exactly 100%); when the denominator is 0 shares are `null`/shown as `—`.
+
+### Open commitments
+
+open follow-up commitments whose due date is in the filter, including overdue ones; completed commitments are excluded. **Overdue commitments** are the subset with `due_date < demo business date`.
+
+### Outlets needing attention
+
+outlets with at least one open commitment due on or before the demo business date (overdue or due today) within the selected filters. This is a follow-up visibility flag, not a risk score or accusation. Outlet cards also show the count of all open commitments in filter.
+
+### Structured visit list limit
+
+up to the 200 most recent matching structured visits are returned; `structured_visits_recorded` remains the full count and `structured_visits_truncated` is shown when the list is truncated.
+
+### Evidence detail
+
+expanding a structured visit shows the agreed action, responsible person, follow-up date, created follow-ups and the same separately labelled evidence signals as the visit detail page (outlet QR or manual confirmation, browser location, self-reported record), each with its limitation.
+
+### Evidence overview and review
+
+filtered counts report visits with photo, location captured, simulated/real owner acknowledgement, pending acknowledgement, duplicate photo warning, location discrepancy and visits requiring review. Expanded visits show authorised photo images, client/server timestamps, accuracy/distance/proximity/duplicate details, OTP acknowledgement status, missing-evidence reasons, independent evidence signals, and a manager review form. Review flags are prompts for human review, not fraud convictions, and no automatic BDM penalty is applied.
+
+### No performance scoring
+
+the view does not compute leaderboards from raw visit counts, automatic penalties, combined trust scores, fraud accusations, revenue attribution from visits, route optimisation or AI-generated sales advice.
+
+### Offline visits
+
+localStorage holds the draft per BDM/outlet and pending payload per BDM/request ID. Replays use the original BDM and request ID. The server deduplicates by that pair. Transient failures remain queued, permanent failures require review, and successful sync removes the matching draft and queue entry.
+
 
 ## 8. Business date and “as of” data
 

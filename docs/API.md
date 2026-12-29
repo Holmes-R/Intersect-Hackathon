@@ -1,5 +1,9 @@
 # API reference
 
+[Back to README](../README.md) · [Data handling](DATA_HANDLING.md)
+
+**On this page:** [Authentication](#demo-authentication-header) · [Endpoint directory](#endpoints) · [Outlet and visit requests](#outlet-and-visit-requests) · [Camera and OTP](#camera-and-otp) · [Conversation API](#conversation-api) · [Planning API](#planning-api) · [Follow-up API](#follow-up-api) · [Manager and visit detail](#manager-and-visit-detail) · [Status codes](#notable-status-codes) · [User guides](#public-user-guides)
+
 Base URL in Docker Compose: `http://localhost:8080/api` (nginx proxies `/api/*` to the private `api:8000` service). In local dev: `http://localhost:8000/api`.
 
 - Typed response/request models: `backend/app/contracts.py` (mirrored in `frontend/src/types.ts`).
@@ -18,6 +22,8 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 
 ## Endpoints
 
+### Application, outlets and guided visits
+
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | none | Liveness/readiness: database ready, dataset hash, latest reporting month. |
@@ -26,12 +32,36 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `GET` | `/api/outlets/{outlet_code}` | `X-Demo-BDM` | Outlet brief if the outlet is in the selected BDM's scope, including central workflow context. |
 | `GET` | `/api/outlets/{outlet_code}/workflow` | `X-Demo-BDM` | Central field-workflow configuration/context for an accessible outlet (QR payload, outcomes, prompts, options). |
 | `POST` | `/api/workflow/validate-qr` | `X-Demo-BDM` | Validate a scanned/entered outlet QR payload against the selected outlet. |
+| `POST` | `/api/visits/workflow` | `X-Demo-BDM` | Save a guided workflow visit + optional follow-up transactionally, idempotently by `client_request_id`; binds uploaded evidence/conversation recording and resolves acknowledgement state server-side. |
+| `GET` | `/api/visits/{visit_id}` | `X-Demo-BDM` | Read-only detail for a structured demo visit owned by the selected BDM, with the same summary/evidence shape. |
+
+### My Day planning
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/my-day` | `X-Demo-BDM` | My Day workspace: period context, rule info, saved plan, active suggestions, dismissed suggestions and accessible outlet picker. |
+| `PUT` | `/api/my-day/rules` | `X-Demo-BDM` | Save the selected BDM's rule thresholds and return the recalculated My Day response. |
+| `POST` | `/api/my-day/plan` | `X-Demo-BDM` | Add one accessible outlet to today's plan (idempotent). |
+| `PUT` | `/api/my-day/plan/order` | `X-Demo-BDM` | Persist a new order for all currently planned outlets. |
+| `DELETE` | `/api/my-day/plan/{outlet_code}` | `X-Demo-BDM` | Remove an outlet from today's plan and renumber positions. |
+| `POST` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Dismiss an active suggestion (BDM override) with an optional note. |
+| `DELETE` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Restore a previously dismissed suggestion. |
+
+### Photo evidence and OTP
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
 | `POST` | `/api/capture-sessions` | `X-Demo-BDM` | Issue a short-lived server capture session bound to BDM, outlet and visit draft `client_request_id`. |
 | `POST` | `/api/evidence/upload` | `X-Demo-BDM` | Upload one live-camera photo as multipart form data with single location metadata; validates, stores privately, computes SHA-256/dHash and duplicate/proximity flags; idempotent per BDM/draft/client_capture_id. |
 | `GET` | `/api/evidence/{evidence_id}/image` | owning `X-Demo-BDM` or `X-Demo-Manager` demo | Retrieve the private evidence image with no-store/nosniff headers. |
 | `POST` | `/api/visits/acknowledgement/otp` | `X-Demo-BDM` | Request/resend a simulated shopkeeper OTP for a completed-conversation summary (never returns the OTP). |
 | `POST` | `/api/visits/acknowledgement/verify` | `X-Demo-BDM` | Verify the 4-digit OTP against BDM/outlet/draft/summary; single-use, attempt/expiry/rate limited. |
 | `GET` | `/api/simulated-shopkeeper/inbox` | none (demo simulator) | List local simulated OTP deliveries (summary + code) for the separate simulated shopkeeper screen; never a real SMS/WhatsApp inbox. |
+
+### Conversation recording and review
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
 | `POST` | `/api/conversations/consent` | `X-Demo-BDM` | Store explicit conversation-recording consent (verbal/written) for an outlet + visit draft before any recording can be created. |
 | `POST` | `/api/conversations/recordings` | `X-Demo-BDM` | Upload a consented private audio recording (multipart; `201` new, `200` idempotent replay, `413` oversized) bound to the draft/outlet. |
 | `GET` | `/api/conversations/recordings/{id}` | owning `X-Demo-BDM` or `X-Demo-Manager` demo | Conversation detail: recording metadata, consent, transcript, AI analysis (insights/suggestions/recommendations) and limitations. |
@@ -42,21 +72,24 @@ It must be one of the 12 imported BDM codes. Missing or unknown identity → `40
 | `PATCH` | `/api/conversations/suggestions/{id}` | `X-Demo-BDM` | Accept (with optional edited `final_value`) or reject an AI field suggestion. |
 | `PATCH` | `/api/conversations/follow-up-recommendations/{id}` | `X-Demo-BDM` | Accept (edited action/responsible/due date) or reject a follow-up recommendation; accepting creates/updates a persistent open follow-up commitment. |
 | `DELETE` | `/api/conversations/recordings/{id}` | `X-Demo-BDM` | Delete audio, transcript and AI analysis; clears visit link but keeps BDM-confirmed visit fields/follow-ups. |
-| `POST` | `/api/visits/workflow` | `X-Demo-BDM` | Save a guided workflow visit + optional follow-up transactionally, idempotently by `client_request_id`; binds uploaded evidence/conversation recording and resolves acknowledgement state server-side. |
-| `GET` | `/api/visits/{visit_id}` | `X-Demo-BDM` | Read-only detail for a structured demo visit owned by the selected BDM, with the same summary/evidence shape. |
-| `GET` | `/api/my-day` | `X-Demo-BDM` | My Day workspace: period context, rule info, saved plan, active suggestions, dismissed suggestions and accessible outlet picker. |
-| `PUT` | `/api/my-day/rules` | `X-Demo-BDM` | Save the selected BDM's rule thresholds and return the recalculated My Day response. |
-| `POST` | `/api/my-day/plan` | `X-Demo-BDM` | Add one accessible outlet to today's plan (idempotent). |
-| `PUT` | `/api/my-day/plan/order` | `X-Demo-BDM` | Persist a new order for all currently planned outlets. |
-| `DELETE` | `/api/my-day/plan/{outlet_code}` | `X-Demo-BDM` | Remove an outlet from today's plan and renumber positions. |
-| `POST` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Dismiss an active suggestion (BDM override) with an optional note. |
-| `DELETE` | `/api/my-day/suggestions/{outlet_code}/dismiss` | `X-Demo-BDM` | Restore a previously dismissed suggestion. |
+
+### Follow-ups and legacy visits
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
 | `GET` | `/api/follow-ups` | `X-Demo-BDM` | Grouped overdue, due-today, upcoming, open and 25 most recently completed follow-ups for the selected BDM. |
 | `POST` | `/api/visits` | `X-Demo-BDM` | Legacy simple demo visit endpoint, optionally creating and/or resolving follow-ups in one transaction (the UI uses the guided workflow endpoint). |
 | `PATCH` | `/api/follow-ups/{id}` | `X-Demo-BDM` | Complete (required short outcome) or reschedule (required new date + reason) one of the selected BDM's open follow-ups. |
+
+### Manager and data quality
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
 | `GET` | `/api/data-quality` | none | Shared data-quality summary: counts, missing fields, unassigned outlets, suspected duplicates, latest import issues. |
 | `GET` | `/api/manager/summary` | none | Shared manager view: filterable field activity (structured visits/outcomes/evidence/review, open/overdue commitments, attention outlets), per-territory totals and the full data-quality summary. Optional query params `bdm_code`, `territory`, `outlet_code`, `date_from`, `date_to`, `outcome`, `acknowledgement_status`, `review_status`. |
 | `PATCH` | `/api/manager/visits/{visit_id}/review` | none (shared demo manager) | Save manager review status (`reviewed_ok` or `reviewed_concern`) with a required note; does not penalize BDM automatically. |
+
+## Outlet and visit requests
 
 ### `GET /api/outlets`
 
@@ -204,6 +237,8 @@ Behavior:
 
 Errors: `401`; `404` unknown/outside-scope outlet; `422` invalid QR/mismatch, follow-up date before business date, incomplete conversation fields, conversation fields sent for unsuccessful outcome, partial follow-up triplet, invalid location pairing, invalid/missing commitment, `client_request_id` reused for another outlet, evidence ID not bound to this draft/outlet/BDM/visit, OTP challenge on unsuccessful outcome or wrong scope/summary, or schema validation failure.
 
+## Camera and OTP
+
 ### Capture sessions, evidence upload and retrieval
 
 - `POST /api/capture-sessions` body `{"outlet_code","client_request_id"}` requires `X-Demo-BDM` scope and returns `201` with `session_id`, opaque `session_token` (returned once), `outlet_code`, `client_request_id`, `expires_at` (default 600 s) and a limitation note. Only the SHA-256 hash of the token is stored. Expired/invalid tokens are rejected `422`.
@@ -211,6 +246,8 @@ Errors: `401`; `404` unknown/outside-scope outlet; `422` invalid QR/mismatch, fo
 - `GET /api/evidence/{id}/image` returns the image only for the owning demo BDM or a demo manager header; otherwise `403`/`404`. Responses set `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Files are never in public static paths.
 - OTP endpoints accept `outlet_code`, `client_request_id`, and the same conversation summary fields as a completed workflow save; `prepare` adds `resend: bool`, `verify` adds `challenge_ref` and `otp`. OTP codes are generated with `secrets` and never returned by prepare/verify/save responses; only a masked phone is shown. Defaults: 5-minute expiry, 5 attempts, 30 s resend cooldown, 4 sends per visit; resends/summary changes invalidate older challenges. Simulated deliveries are exposed only by the clearly labelled, unscoped `GET /api/simulated-shopkeeper/inbox`.
 - Evidence retention purge runs on API startup: files/rows older than `EVIDENCE_RETENTION_DAYS` (default 365) are removed. This is demo-local retention, not a legal retention policy.
+
+## Conversation API
 
 ### Conversation recording, transcription and AI review
 
@@ -228,6 +265,8 @@ All AI outputs are labelled **AI-generated / suggestion-only** and are never pro
 - **Retention** — API startup purges audio bytes older than `CONVERSATION_RETENTION_DAYS` (default 180), sets `audio_purged_at` and `status = audio_purged`; transcript/analysis metadata remains available labelled as such. `GET .../audio` then returns `404`.
 - **No external transmission:** this demo never sends recordings/transcripts to external services. Providers are pluggable in `backend/app/conversation_ai.py`; replacing the mock with a real provider requires explicit authorisation and privacy review.
 - **Errors:** `401` missing/unknown demo BDM; `403` conversation belongs to another BDM; `404` unknown/out-of-scope recording/outlet; `413` oversized audio; `422` invalid consent/scope/upload/transcript/review/date/option value; `503` provider misconfiguration (e.g. unknown provider name).
+
+## Planning API
 
 ### `GET /api/my-day`
 
@@ -303,6 +342,8 @@ Removes the BDM's dismissal for the outlet (no-op success when not dismissed). I
 
 Errors: `401`; `404` outlet outside the selected BDM's accessible scope.
 
+## Follow-up API
+
 ### `GET /api/follow-ups`
 
 Response (`FollowUpsResponse`): `bdm`, `business_date`, grouped lists `overdue[]` (open due before business date), `due_today[]` (open due on business date), `upcoming[]` (open due after business date), `open[]` (all open sorted by due date then id), and `completed[]` up to the 25 most recently completed. Each `CommitmentItem` has `id`, `commitment_ref` (`FU-00001`), outlet code/name/display name, optional `bdm_name`/`territory`, `description`, `due_date`, `status` (`open` | `done`), `due_state` (`overdue` | `due_today` | `upcoming` | `completed`), `days_until_due`, timestamps, optional `responsible_person`, completion fields (`completion_note`, `completed_at`), reschedule audit fields (`previous_due_date`, `reschedule_reason`, `rescheduled_at`) and optional originating structured visit `source_visit_id`/`source_visit_ref`.
@@ -364,6 +405,8 @@ Reschedule:
 Response `200` (`CommitmentItem`).
 
 Errors: `401`; `404` not found for this BDM; `422` missing/blank completion outcome or reschedule reason, missing or unchanged date, date before business date, cross-action fields, rescheduling a completed follow-up, or validation failure.
+
+## Manager and visit detail
 
 ### `GET /api/manager/summary` and `GET /api/data-quality`
 

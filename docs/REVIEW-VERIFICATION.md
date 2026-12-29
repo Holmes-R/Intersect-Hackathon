@@ -1,6 +1,21 @@
 # Reviewer verification — 29 Dec 2026
 
+[Back to README](../README.md) · [Demo script](../DEMO-SCRIPT.md)
+
 Testing used isolated temporary SQLite databases. The existing Docker volume and browser drafts were left alone. No remote push or publication. Source CSV SHA-256 values matched the previous documented values.
+
+## Results at a glance
+
+| Area | Historical result |
+| --- | --- |
+| Backend | 85 passed, 1 warning (test-only sandbox workaround) |
+| Frontend | 7 passed |
+| TypeScript and Vite build | Passed |
+| Isolated database import and persistence | Passed |
+| Compose configuration | Passed |
+| Live Docker startup and browser walkthrough | Blocked by environment |
+
+These are results of the documented reviewer-preparation pass, not a new test run for the documentation cleanup.
 
 ## Executed checks
 
@@ -17,10 +32,18 @@ Testing used isolated temporary SQLite databases. The existing Docker volume and
 | Failed submission / duplicate prevention | PASS — new smoke test sends invalid due date (422, no new visit), corrects and retries under the same request ID (201), replays after startup (200, same visit/follow-up IDs). Frontend tests simulate 503, concurrent retry, correctable 422, draft restoration and BDM isolation. |
 | Conversation and manager | PASS — API tests cover consent, private uploads, labelled mock transcript, editing, AI suggestions, save binding, manager review, retention, and follow-ups. Reviewer test text explicitly says DEMO DATA. |
 | Offline worker | PASS — regression test initially failed on the old worker; corrected online navigation uses the network, offline navigation falls back to the cached release. Successful installation activates the updated worker. |
-| Backend test suite | **85 passed, 1 warning** (Starlette/httpx deprecation). Python 3.14.10, dependencies from an existing local venv. Plain pytest stalled entering TestClient because the event loop did not wake from its thread notification in this sandbox. Re-ran using a temporary test-only asyncio selector policy that caps selector waits at 1 ms; no project/runtime code was altered for that workaround. The first fast run finished in 14.86 s. Two slower runs exposed a timing-dependent OTP cooldown assertion (a one-second cooldown could expire between HTTP requests). The test now advances the service clock explicitly, without changing application behavior. The final full suite passed in 12.62 s. |
+| Backend test suite | **85 passed, 1 warning**. See execution notes below. |
 | Frontend tests | **7 passed** — Node 24.23.0, `npm test`. |
 | Frontend type check and build | PASS — `npm run build` runs `tsc --noEmit && vite build`. |
 | Formatting | PASS — `git diff --check`. |
+
+### Backend execution notes
+
+**85 passed, 1 warning** (Starlette/httpx deprecation). Python 3.14.10, dependencies from an existing local venv.
+
+Plain pytest stalled entering TestClient because the event loop did not wake from its thread notification in this sandbox. Re-ran using a temporary test-only asyncio selector policy that caps selector waits at 1 ms; no project/runtime code was altered for that workaround.
+
+The first fast run finished in 14.86 s. Two slower runs exposed a timing-dependent OTP cooldown assertion (a one-second cooldown could expire between HTTP requests). The test now advances the service clock explicitly, without changing application behavior. The final full suite passed in 12.62 s.
 
 ## Blocked or not part of the supplied test tooling
 
