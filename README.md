@@ -4,7 +4,13 @@
 
 Visit Companion helps Business Development Managers (BDMs) decide which outlets to visit, understand recorded billing, capture conversations and track commitments. Managers can review activity and supporting evidence.
 
-[Quick start](#quick-start) · [Demo walkthrough](#demo-walkthrough) · [Workflow](#workflow) · [Data and recommendations](#data-and-recommendations) · [Limitations](#limitations) · [Testing](#testing) · [Submission](#submission-checklist)
+[Demo video](#demo-video) · [Quick start](#quick-start) · [Demo walkthrough](#demo-walkthrough) · [Workflow](#workflow) · [Data and recommendations](#data-and-recommendations) · [Limitations](#limitations) · [Testing](#testing) · [Submission](#submission-checklist)
+
+## Demo video
+
+**[▶ Watch the five-minute application demo on Google Drive](https://drive.google.com/file/d/1852CpoZ3ne73zyWKQCiCN49B48OjSQlt/view?usp=sharing)**
+
+Illustrated walkthrough with English neural narration and subtitles, covering the OA0008 billing insight, visit workflow, follow-ups and manager review. All newly entered conversation details are fictional demo data.
 
 ## Quick start
 
@@ -228,7 +234,8 @@ WEB_PORT=8081 docker compose -p visit-reviewer down
 ## Submission checklist
 
 - [ ] Review the working tree and rehearse the documented Docker startup.
-- [ ] Record the five-minute demo video using fictional conversation data.
+- [x] Prepare the five-minute demo video using fictional conversation data.
+- [ ] Verify the Google Drive video plays for a signed-out reviewer.
 - [ ] Provide the final GitHub repository URL and live URL, where required.
 - [ ] Confirm the earlier AI-tool history and outstanding hackathon requirements.
 
