@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { TaskNav } from "../components/TaskNav";
 import { CachedNotice, useRefreshOnSync } from "../components/OfflineStatus";
 import { salesActions } from "../sales";
@@ -220,7 +221,7 @@ export function OutletBriefPage({
 
       {view === "overview" && <>
       <section className="card sales-actions" aria-label="Sales recommendations">
-        <h2>What to discuss</h2>
+        <h2>What to discuss <Help topic="outlets.sales" label="sales questions" /></h2>
         {salesActions(data).map((action, index) => (
           <div key={action.title}>
             <details className="sales-prompt" open={index === 0}>

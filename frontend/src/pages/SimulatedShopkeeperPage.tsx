@@ -36,22 +36,11 @@ export function SimulatedShopkeeperPage() {
   return (
     <div className="page page-shopkeeper">
       <InlineNotice tone="warn">
-        <strong>SIMULATED shopkeeper device — local hackathon demo only.</strong> This is a separate
-        simulated interface, not the BDM app and not a real phone. No real SMS or WhatsApp message is
-        sent and no real owner phone number is contacted. OTPs shown here are simulated deliveries; an
-        acknowledgement through this screen is labelled “Simulated owner acknowledgement”, not a real
-        independent owner acknowledgement. Never use this screen with real shopkeeper data.
+        Demo only. No messages are sent to real phones. Use test data only.
       </InlineNotice>
-
       <section className="hero-card hero-compact">
-        <span className="eyebrow">Separate simulated device · local demo</span>
         <h1>Simulated shopkeeper messages</h1>
-        <p>
-          This tab represents the shopkeeper&apos;s phone for demo purposes only. When the BDM requests an
-          owner OTP acknowledgement in the guided workflow, the local simulated provider posts a message
-          here with the visit summary and a 4-digit demo code. Read the code and enter it in the BDM
-          screen to complete the simulated acknowledgement.
-        </p>
+        <p>Match the visit and enter its code in the BDM app.</p>
         <div className="button-row">
           <button
             type="button"
@@ -68,7 +57,7 @@ export function SimulatedShopkeeperPage() {
       </section>
 
       <p className="muted small">
-        {data?.notice ?? "Loading simulated delivery notice…"} Auto-refreshes every 5 seconds.
+        Refreshes every 5 seconds.
       </p>
 
       {error ? <ErrorBlock error={error} onRetry={() => void load()} /> : null}

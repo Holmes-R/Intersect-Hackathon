@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useOnline, usePending } from "./OfflineStatus";
@@ -1423,7 +1424,9 @@ export function VisitWorkflow({
   );
 
   return (
-    <section className="section" aria-labelledby="workflow-heading" id="visit-workflow">
+    <section className="section" aria-labelledby="workflow-heading" id="visit-workflow"
+      data-guide={{ confirm: "visits.confirm", consent: "conversation-ai.consent", record: "conversation-ai.recording",
+        review: draft.recording_id ? "conversation-ai.suggestions" : "visits.outcome", follow_up: "visits.save" }[draft.step]}>
       <div className="card workflow-card">
         <div className="workflow-head">
           <h2 id="workflow-heading" tabIndex={-1}>
@@ -1431,16 +1434,7 @@ export function VisitWorkflow({
           </h2>
           {draft.step === "follow_up" && <Pill tone="accent">Final step</Pill>}
         </div>
-        <details className="inline-details">
-          <summary>Demo limits &amp; draft storage</summary>
-          <p className="muted small">
-            Self-reported demo workflow on the demo business date {formatShortDate(data.business_date)}. Conversation
-            recording is optional, requires explicit consent before the microphone starts, and uses a clearly
-            labelled local demo transcription/AI provider. Live camera photos, optional location readings, AI
-            outputs and simulated shopkeeper OTP acknowledgement are separate supporting signals only; none proves
-            attendance, a sale, a payment or authenticity. Drafts and unsynced visits stay on this device until saved. Use a trusted device.
-          </p>
-        </details>
+        {draft.step === "confirm" && <p className="muted small">Drafts stay on this device. Use a trusted browser.</p>}
 
         {!online && <InlineNotice tone="warn">
           Confirm manually and enter notes. QR validation, photo uploads, audio and OTP require a connection.
@@ -1664,7 +1658,7 @@ export function VisitWorkflow({
             }}>
               <summary>Photo evidence · {draft.photos.length ? draft.photos.length + " attached" : "Optional"}</summary>
             <div className="workflow-subcard evidence-capture-card">
-              <p className="muted small">Each photo requests one location reading. Photos are checked for duplicates.</p>
+              <p className="muted small">Photos request one location reading. <Help topic="visits.photo-evidence" label="photos" /></p>
               <div className="choice-grid" role="group" aria-label="Photo evidence category">
                 <button
                   type="button"
@@ -1856,7 +1850,7 @@ export function VisitWorkflow({
             </details>
             <details className="visit-option">
               <summary>Location · {draft.location_status === "captured" ? "Captured" : "Optional"}</summary>
-              <p className="muted small">One location reading. You can continue without sharing it.</p>
+              <p className="muted small">One reading. <Help topic="visits.location" label="location" /></p>
               <div className="button-row">
                 <button
                   type="button"
@@ -2198,7 +2192,7 @@ export function VisitWorkflow({
                         : draft.otp_label || "Not requested"}
                   </Pill>
                 </div>
-                <p className="muted small">Demo only. No SMS is sent. You can save without an OTP.</p>
+                <p className="muted small">Demo only. No SMS is sent. <Help topic="visits.otp" label="OTP" /></p>
                 {otpStale && (
                   <InlineNotice tone="warn">
                     <strong>Conversation summary changed after OTP preparation.</strong> The previous

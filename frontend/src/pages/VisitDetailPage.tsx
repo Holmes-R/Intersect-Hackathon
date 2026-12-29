@@ -10,7 +10,6 @@ import { EvidencePhotoCards } from "../components/EvidencePhotos";
 import {
   EmptyState,
   ErrorBlock,
-  InlineNotice,
   LoadingBlock,
   Pill,
   SectionHeading,
@@ -96,12 +95,6 @@ export function VisitDetailPage() {
           <Pill tone="neutral">Demo app record · not verified attendance</Pill>
         </div>
       </section>
-
-      <InlineNotice tone="demo">
-        <strong>Structured demo visit.</strong> This record was entered in the guided workflow and is
-        self-reported. It is separate from imported historical visits. Evidence signals are listed
-        separately below and none is proof of a conversation on its own.
-      </InlineNotice>
 
       <div className="button-row">
         <Link to={`/outlets/${summary.outlet_code}`} className="btn btn-secondary btn-small">

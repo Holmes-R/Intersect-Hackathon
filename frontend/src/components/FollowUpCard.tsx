@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api";
@@ -192,6 +193,7 @@ export function FollowUpCard({
           />
           <p className="muted small">Stored as the self-reported outcome of this action.</p>
           <div className="button-row">
+            <Help topic={"follow-ups." + mode} label={mode} />
             <button type="submit" className="btn btn-primary btn-small" disabled={saving}>
               {saving ? "Saving…" : "Confirm complete"}
             </button>
@@ -247,6 +249,7 @@ export function FollowUpCard({
             timestamp are stored.
           </p>
           <div className="button-row">
+            <Help topic={"follow-ups." + mode} label={mode} />
             <button type="submit" className="btn btn-primary btn-small" disabled={saving}>
               {saving ? "Saving…" : "Save new date"}
             </button>

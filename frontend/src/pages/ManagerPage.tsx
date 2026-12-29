@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type {
@@ -23,7 +24,6 @@ import {
   Pill,
   SectionHeading,
 } from "../components/States";
-import { ShieldIcon } from "../components/Icons";
 import { VisitEvidenceList } from "../components/VisitEvidenceList";
 import { EvidencePhotoCards } from "../components/EvidencePhotos";
 import { ConversationDetailCard } from "../components/ConversationDetailCard";
@@ -103,7 +103,6 @@ function dueTone(item: CommitmentItem): "bad" | "warn" | "info" | "good" | "neut
 
 export function ManagerPage({
   bootstrap,
-  selectedBdm,
   refreshBootstrap,
 }: {
   bootstrap: BootstrapResponse;
@@ -217,17 +216,17 @@ export function ManagerPage({
   );
 
   return (
-    <div className="page page-manager">
+    <div className="page page-manager" data-guide={"manager." + tab}>
       <section className="hero-card hero-compact">
         <div className="hero-topline">
-          <span className="eyebrow">Manager view · shared demo screen</span>
+          <span className="eyebrow">Shared demo · No login</span>
           <button type="button" className="hero-refresh" onClick={reload} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
         <h1>Team overview</h1>
         <p>
-          Visits and follow-ups across {bootstrap.counts.bdms} territories. Read-only demo.
+          {bootstrap.counts.bdms} BDMs · Self-reported visits
         </p>
         <div className="stat-strip">
           <div>
@@ -248,16 +247,6 @@ export function ManagerPage({
           </div>
         </div>
       </section>
-
-      <InlineNotice tone="demo">
-        <ShieldIcon width={16} height={16} style={{ verticalAlign: "-3px", marginRight: 6 }} />
-        <strong>Demo access notice.</strong>{" "}
-        {data?.demo_auth_notice ??
-          "Manager view is a shared demo screen with no production access control or login."}{" "}
-        {selectedBdm
-          ? `Currently simulating ${selectedBdm.name} (${selectedBdm.bdm_code}) in the BDM views.`
-          : "No BDM is currently selected for the BDM views."}
-      </InlineNotice>
 
       <div className="segmented segmented-scroll" role="tablist" aria-label="Manager sections">
         <button
@@ -299,6 +288,9 @@ export function ManagerPage({
       </div>
 
       {tab === "activity" && (
+        <details className="manager-filter-panel card">
+          <summary>Filters{hasAppliedFilters ? " · Active" : ""}</summary>
+          <Help topic="manager.activity" label="filters" />
         <form className="controls-card manager-filters" onSubmit={applyFilters} aria-label="Filter field activity">
           <div className="manager-filter-grid">
             <div className="form-row">
@@ -484,12 +476,6 @@ export function ManagerPage({
               </select>
             </div>
           </div>
-          <p className="muted small">
-            BDM, territory, outlet and date range apply to structured and imported visit dates and
-            follow-up due dates. Conversation outcome, acknowledgement status and review status apply
-            to structured visits only; commitments and imported history keep the BDM/territory/outlet/
-            date scope. Leave filters blank for all.
-          </p>
           {filterError && (
             <p className="form-error" role="alert">
               {filterError}
@@ -534,6 +520,7 @@ export function ManagerPage({
             )}
           </div>
         </form>
+        </details>
       )}
 
       {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
@@ -560,12 +547,7 @@ export function ManagerPage({
 
       {!error && data && tab === "territories" && (
         <>
-          <SectionHeading title="Territories" count={data.territories.length} />
-          <p className="muted small section-intro">
-            Outlet counts use the documented assumption that outlets belong to the BDM whose territory matches the
-            outlet&apos;s normalized town. Imported visits are counted by the BDM code in the visit log, not by
-            territory.
-          </p>
+          <SectionHeading title="Territories" action={<Help topic="manager.territories" label="territories" />} count={data.territories.length} />
           <div className="table-wrap card">
             <table className="data-table">
               <thead>
@@ -629,20 +611,6 @@ export function ManagerPage({
             </table>
           </div>
 
-          <SectionHeading title="How to read imported visits" />
-          <div className="explain-card">
-            <p>
-              The visit log is a self-reported historical record. Imported rows may include duplicate same-day
-              entries, overlapping intervals or geographically implausible sequences; they are imported as supplied
-              and labelled unverified throughout the app. They are never used to claim attendance or GPS
-              verification.
-            </p>
-            <p>
-              Structured demo visits are new entries created through the guided workflow in this application and
-              stored separately in the persistent database. They are also self-reported and not verified
-              attendance. Re-importing the unchanged dataset never deletes them.
-            </p>
-          </div>
         </>
       )}
 
@@ -678,81 +646,47 @@ function ManagerConversationPanel({
           Updating filtered conversation view…
         </p>
       )}
-      <SectionHeading title="Conversation intelligence review" />
+      <SectionHeading title="Conversation review" action={<Help topic="manager.conversations" label="conversations" />} />
       <InlineNotice tone="warn">
-        <strong>Supporting context only.</strong> {summary.disclosure} {data.conversation_note}
+        Demo analysis uses sample transcripts. Verify suggestions before acting.
       </InlineNotice>
 
       <div className="manager-stat-grid" aria-label="Filtered conversation summary">
         <div className="stat-tile">
           <span className="stat-tile-label">Consented conversations recorded</span>
           <strong>{formatCount(summary.conversations_recorded)}</strong>
-          <span className="muted small">
-            Recordings uploaded after explicit consent. Audio is private to owning BDM / authorised manager demo
-            view and is never proof of attendance.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Visits with recorded consent</span>
           <strong>{formatCount(summary.visits_with_consent)}</strong>
-          <span className="muted small">
-            Visits in filter that recorded explicit consent before recording.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Transcripts available</span>
           <strong>{formatCount(summary.transcripts_available)}</strong>
-          <span className="muted small">
-            Transcripts from configured provider (demo provider is deterministic mock, not real speech
-            recognition). PII fields are masked where redaction is enabled.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Analyzed conversations</span>
           <strong>{formatCount(summary.analyzed_conversations)}</strong>
-          <span className="muted small">
-            Latest grounded AI analysis per conversation. AI outputs are suggestions only.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Grounded AI insights</span>
           <strong>{formatCount(summary.total_insights)}</strong>
-          <span className="muted small">
-            Each insight cites a transcript excerpt. Counted from latest analysis per conversation.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Accepted field suggestions</span>
           <strong>{formatCount(summary.accepted_field_suggestions)}</strong>
-          <span className="muted small">
-            {formatCount(summary.pending_field_suggestions)} pending ·{" "}
-            {formatCount(summary.rejected_field_suggestions)} rejected by BDM. Only accepted values inform
-            BDM-confirmed fields.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Accepted follow-up recommendations</span>
           <strong>{formatCount(summary.accepted_follow_up_recommendations)}</strong>
-          <span className="muted small">
-            {formatCount(summary.pending_follow_up_recommendations)} pending ·{" "}
-            {formatCount(summary.rejected_follow_up_recommendations)} rejected. Accepted recommendations create
-            persistent follow-ups.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Conversation open follow-ups</span>
           <strong>{formatCount(summary.conversation_open_follow_ups)}</strong>
-          <span className="muted small">
-            Open follow-ups created from accepted recommendations ·{" "}
-            {formatCount(summary.conversation_completed_follow_ups)} completed.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Audio purged (retention)</span>
           <strong>{formatCount(summary.audio_purged_count)}</strong>
-          <span className="muted small">
-            Audio bytes removed by configured retention policy; transcript/analysis metadata may remain.
-          </span>
         </div>
       </div>
 
@@ -940,12 +874,6 @@ function ManagerConversationPanel({
         title="Conversation review queue"
         count={data.conversations.length}
       />
-      <p className="muted small section-intro">
-        Recordings, transcripts, summaries, confirmed commitments, objections, opportunities and product demand
-        from conversations in the selected filters. Expand a conversation to review details and play audio
-        through the manager demo header. None of this is definitive proof of attendance, sales, payment or
-        authenticity.
-      </p>
       {data.conversations_truncated && (
         <InlineNotice tone="info">
           Showing the most recent {formatCount(data.conversations.length)} conversations in this filter.
@@ -1077,128 +1005,68 @@ function FieldActivityPanel({
         <div className="stat-tile">
           <span className="stat-tile-label">Structured visits recorded</span>
           <strong>{formatCount(data.structured_visits_recorded)}</strong>
-          <span className="muted small">
-            Guided-workflow records in filter. Self-reported; visit recorded ≠ visit verified.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Imported historical visits (self-reported)</span>
           <strong>{formatCount(data.historical_visits_imported_in_scope)}</strong>
-          <span className="muted small">
-            Imported log entries in filter. Not verified attendance; counted separately and never
-            added to the structured total.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Open commitments</span>
           <strong>{formatCount(data.open_commitments.length)}</strong>
-          <span className="muted small">
-            Open follow-ups with due date in filter; includes overdue commitments.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Overdue commitments</span>
           <strong>{formatCount(data.overdue_commitments.length)}</strong>
-          <span className="muted small">
-            Subset of open commitments due before {formatShortDate(data.business_date)}.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Outlets needing attention</span>
           <strong>{formatCount(data.outlets_needing_attention.length)}</strong>
-          <span className="muted small">
-            Outlets with an open commitment overdue or due today in this filter.
-          </span>
         </div>
       </div>
 
-      <SectionHeading title="Visit evidence overview (separate signals)" />
+      <SectionHeading title="Visit evidence" action={<Help topic="manager.evidence-review" label="visit evidence" />} />
       <div className="manager-stat-grid" aria-label="Filtered visit evidence summary">
         <div className="stat-tile">
           <span className="stat-tile-label">Visits with camera photo</span>
           <strong>{formatCount(data.structured_visits_with_photo)}</strong>
-          <span className="muted small">
-            Photo evidence available (live-camera capture, server stored and hashed). Not proof of attendance.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Visits with location captured</span>
           <strong>{formatCount(data.structured_visits_with_location)}</strong>
-          <span className="muted small">
-            Single device-reported location reading stored on the visit or an attached photo. No continuous
-            tracking.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Simulated owner acknowledged</span>
           <strong>{formatCount(data.structured_visits_simulated_acknowledged)}</strong>
-          <span className="muted small">
-            OTP matched through the local simulated provider only. Not a real independent acknowledgement.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Owner acknowledged (real provider)</span>
           <strong>{formatCount(data.structured_visits_owner_acknowledged)}</strong>
-          <span className="muted small">
-            Reserved for a real external OTP provider. The demo currently uses only the simulated provider.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Acknowledgement pending</span>
           <strong>{formatCount(data.structured_visits_pending_acknowledgement)}</strong>
-          <span className="muted small">
-            OTP was requested but not verified before save. Tracked separately from visit recording.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Duplicate photo warnings</span>
           <strong>{formatCount(data.structured_visits_duplicate_photo_warning)}</strong>
-          <span className="muted small">
-            Exact or perceptual-hash similarity flag for manager review, not proof of fraud.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Location discrepancies</span>
           <strong>{formatCount(data.structured_visits_location_discrepancy)}</strong>
-          <span className="muted small">
-            Approximate distance outside configured threshold and usable accuracy; review flag, not proof
-            of fraud. GPS cannot distinguish neighbouring outlets sharing a wall.
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Visits requiring review</span>
           <strong>{formatCount(data.structured_visits_requiring_review)}</strong>
-          <span className="muted small">
-            Has a duplicate or location review flag and has not yet been marked reviewed by a manager.
-          </span>
         </div>
       </div>
       <InlineNotice tone="info">
-        Evidence signals are reported independently; there is no combined trust score. Photo hashes,
-        approximate proximity, duplicate flags and OTP statuses are supporting signals only. A review flag
-        is not a fraud finding, and manager review notes do not automatically penalize a BDM.
+        Flags need review. They do not prove fraud or attendance. <Help topic="manager.signals" label="evidence flags" />
       </InlineNotice>
 
-      <div className="explain-card">
-        <p>
-          <strong>Structured visits.</strong> {data.structured_visit_note}
-        </p>
-        <p>
-          <strong>Filter date rule.</strong> {data.filter_note}
-        </p>
-        <p>
-          <strong>Outlets needing attention.</strong> {data.attention_definition}
-        </p>
-      </div>
-
-      <SectionHeading title="Newly recorded visits by outcome" />
+      <SectionHeading title="Visit outcomes" action={<Help topic="manager.metrics" label="activity totals" />} />
       <div className="card">
         <p className="muted small card-intro">
-          Share denominator: {formatCount(data.structured_visits_recorded)} structured visits
-          recorded in the selected filters.
-          {data.structured_visits_recorded === 0
-            ? " No structured visits are recorded in this filter, so shares are not defined."
-            : " Shares are rounded to one decimal place and may not total exactly 100%."}
+          Based on {formatCount(data.structured_visits_recorded)} filtered app visits.
         </p>
         <ul className="outcome-list">
           {data.structured_visits_by_outcome.map((item) => (
@@ -1222,11 +1090,6 @@ function FieldActivityPanel({
         title="Structured visits recorded"
         count={data.structured_visits_recorded}
       />
-      <p className="muted small section-intro">
-        New records saved through the guided workflow. Imported historical visits are not listed
-        here and are counted separately above. Select a visit to see what was agreed and its
-        evidence signals.
-      </p>
       {data.structured_visits.length === 0 ? (
         <EmptyState title="No structured visits recorded in these filters">
           Adjust the BDM, territory or date filters, or record a visit through an outlet brief.
@@ -1466,10 +1329,6 @@ function FieldActivityPanel({
       )}
 
       <SectionHeading title="Overdue commitments" count={data.overdue_commitments.length} />
-      <p className="muted small section-intro">
-        Open commitments with a due date before {formatShortDate(data.business_date)} within the
-        selected filters. These are also included in Open commitments below.
-      </p>
       {data.overdue_commitments.length === 0 ? (
         <EmptyState title="No overdue commitments in these filters">
           No open commitment has a due date before the demo business date in this scope.
@@ -1483,11 +1342,7 @@ function FieldActivityPanel({
       )}
 
       <SectionHeading title="Open commitments" count={data.open_commitments.length} />
-      <p className="muted small section-intro">
-        All open follow-up commitments with a due date in the selected filters, including overdue
-        items. Completed commitments are excluded. Counts describe recorded commitments, not visit
-        verification.
-      </p>
+      <p className="muted small">Includes overdue actions.</p>
       {data.open_commitments.length === 0 ? (
         <EmptyState title="No open commitments in these filters">
           No open follow-up commitment has a due date in this scope and date range. Record a guided
@@ -1620,11 +1475,7 @@ function ManagerReviewForm({
 
   return (
     <form className="manager-review-form" onSubmit={submitReview}>
-      <h4 className="workflow-subhead">Manager review note</h4>
-      <p className="muted small">
-        Record a manual review outcome. Review notes are displayed as manager context only and do not
-        automatically penalize the BDM. Review flags are prompts, not proof of fraud.
-      </p>
+      <h4 className="workflow-subhead">Manager review note <Help topic="manager.review" label="manager review" /></h4>
       <div className="form-row">
         <label className="form-label" htmlFor={`review-status-${visit.visit_id}`}>
           Review status
@@ -1697,48 +1548,35 @@ function QualityPanel({
 
   return (
     <>
-      <SectionHeading title="Dataset counts" />
+      <SectionHeading title="Dataset counts" action={<Help topic="manager.quality" label="data quality" />} />
       <div className="stat-grid">
         <div className="stat-tile">
           <span className="stat-tile-label">Outlets</span>
           <strong>{formatCount(counts.total_outlets)}</strong>
-          <span className="muted small">
-            {formatCount(counts.assigned_outlets)} assigned · {formatCount(counts.unassigned_outlets)} unassigned
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Recorded billing coverage</span>
           <strong>{formatCount(counts.outlets_with_recorded_billing)}</strong>
-          <span className="muted small">
-            {formatCount(counts.outlets_without_recorded_billing)} outlets with no recorded billing
-          </span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Monthly billing rows</span>
           <strong>{formatCount(counts.billing_rows)}</strong>
-          <span className="muted small">Missing months are not zero-filled</span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Historical imported visits</span>
           <strong>{formatCount(counts.historical_visits)}</strong>
-          <span className="muted small">Unverified, self-reported log rows</span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Demo app visits</span>
           <strong>{formatCount(counts.app_visits)}</strong>
-          <span className="muted small">User-entered, persisted separately</span>
         </div>
         <div className="stat-tile">
           <span className="stat-tile-label">Suspected duplicate outlets</span>
           <strong>{formatCount(counts.suspected_duplicate_outlets)}</strong>
-          <span className="muted small">Flagged, not merged</span>
         </div>
       </div>
 
       <SectionHeading title="Missing or unusable source values" />
-      <p className="muted small section-intro">
-        Counts below are preserved as missing or flagged. Normalizers never invent values to hide gaps.
-      </p>
       <div className="card missing-grid">
         <MissingRow label="Outlets with blank name" value={missing.missing_outlet_names} />
         <MissingRow label="Outlets without a usable phone" value={missing.outlets_without_usable_phone} />
@@ -1771,11 +1609,7 @@ function QualityPanel({
         )}
       </div>
 
-      <SectionHeading title="Suspected duplicates" count={quality.suspected_duplicates.length} />
-      <p className="muted small section-intro">
-        Flagged when outlets share a normalized town, base name (ignoring a trailing “- Branch”) and at least one of:
-        normalized phone, exact coordinates, or owner name plus onboarding date. These records remain separate.
-      </p>
+      <SectionHeading title="Suspected duplicates" action={<Help topic="manager.duplicates" label="duplicate outlets" />} count={quality.suspected_duplicates.length} />
       <div className="card">
         {quality.suspected_duplicates.length === 0 ? (
           <p className="muted small">No suspected duplicates flagged.</p>
@@ -1870,12 +1704,6 @@ function QualityPanel({
         )}
       </div>
 
-      <InlineNotice tone="info">
-        <strong>Data coverage note.</strong> Latest reporting month is derived from actual billing rows (
-        {formatMonth(quality.latest_reporting_month)}); latest imported visit is {formatShortDate(quality.latest_visit_date)}.
-        The demo business date is set to the day after the data snapshot ({formatShortDate(quality.business_date)}) so
-        “recent” priority rules remain meaningful, and is labelled throughout the app.
-      </InlineNotice>
     </>
   );
 }

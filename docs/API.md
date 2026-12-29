@@ -390,3 +390,20 @@ Returns a structured demo visit record for the selected `X-Demo-BDM`, using the 
 | `404` | Outlet outside the selected BDM's demo scope, follow-up/visit not owned by the selected BDM, or unknown code/id |
 | `422` | Domain rule violation (past/unchanged due date, missing/blank completion outcome or reschedule reason, cross-action fields, wrong outlet/BDM for a commitment, already-completed commitment, blank text, invalid plan order, dismissing an outlet with no active suggestion, out-of-range rule settings, invalid/mismatched/unknown QR label, incomplete workflow conversation fields, conversation fields on an unsuccessful outcome, partial follow-up triplet, location-field pairing, id reused for another outlet, unknown manager filter or reversed date range) or request schema validation |
 | `500` | Unexpected local database error (logged server-side; generic message returned) |
+
+## Public user guides
+
+These endpoints have no BDM dependency and expose only bundled help text. GET requests accept `lang=en` (default) or `lang=ta`. The web client downloads the full catalog once per language for local search and offline reading. Server search is available for other clients.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/v1/docs` | Version, update date, language and all articles |
+| GET | `/api/v1/docs/navigation` | Ordered slugs and titles |
+| GET | `/api/v1/docs/pages/visits` | One page with sections |
+| GET | `/api/v1/docs/features/visits.photo-evidence` | Topic title, description and shareable URL |
+| GET | `/api/v1/docs/search?q=photo` | Matching topics, all search terms required, 1–100 characters |
+| GET | `/api/v1/docs/faqs` | FAQ topics |
+| GET | `/api/v1/docs/version` | Catalog version and update date |
+| POST | `/api/v1/docs/feedback` | JSON body `{"slug":"visits","helpful":true,"lang":"en"}`. Returns 201 and increments a SQLite counter by guide, language and answer. No user identifier is recorded. |
+
+Unknown guides or feature keys return 404. Unsupported languages, blank queries and malformed votes return 422. Feedback is an anonymous demo tally and does not deduplicate repeat submissions.

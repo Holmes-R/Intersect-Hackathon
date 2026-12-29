@@ -14,6 +14,14 @@ from .config import get_db_path
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS docs_feedback (
+    slug TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    helpful INTEGER NOT NULL,
+    votes INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (slug, lang, helpful)
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

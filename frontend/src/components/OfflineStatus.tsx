@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { changed, flush, pending, synced, type Receipt } from "../outbox";
@@ -83,7 +84,7 @@ export function OfflineStatus({ owner }: { owner: string }) {
     {!online && <strong>Offline · Use saved briefs and manual visit notes.</strong>}
     {message && <span>{message} <button className="link-button" onClick={() => setMessage("")}>Dismiss</button></span>}
     {items.length > 0 && <>
-      <strong>{items.length} unsynced</strong>
+      <strong>{items.length} unsynced</strong><Help topic="offline.sync" label="sync" />
       {items.map(item => <Link key={item.payload.client_request_id} to={`/outlets/${item.payload.outlet_code}#visit-workflow`}>
         {item.payload.outlet_code} · {item.error ? "Needs review" : "Queued"}
       </Link>)}
@@ -122,6 +123,6 @@ export function SavePlan({ data }: { data: MyDayResponse }) {
   }
   return <div className="offline-plan">
     <button type="button" className="btn btn-secondary btn-small" onClick={download} disabled={busy || !online}>Save plan offline</button>
-    <span className="muted small" role="status">{progress || "Keep these briefs on this device."}</span>
+    <Help topic="offline.download" label="offline visits" /><span className="muted small" role="status">{progress}</span>
   </div>;
 }

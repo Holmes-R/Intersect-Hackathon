@@ -1,0 +1,100 @@
+# getting-started|Getting started|தொடங்குவது எப்படி
+profile|Choose your BDM profile|உங்கள் கணக்கைத் தேர்வு செய்யவும்
+Choose your name and territory on the profile screen. Use Switch BDM to change profiles. This demo remembers the selection on this browser without a password.|பெயரையும் பகுதியையும் சரிபார்த்து உங்கள் கணக்கைத் தேர்வு செய்யவும். மாற்ற Switch BDM அழுத்தவும். இந்த மாதிரி செயலியில் கடவுச்சொல் இல்லை.
+first-visit|Your first visit|முதல் கடைச் சந்திப்பு
+Open My Day and choose Find outlet. Search by name or code and add the outlet to Plan. Open its brief, then select Record visit.|My Day பகுதியில் Find outlet மூலம் கடையைத் தேடி பட்டியலில் சேர்க்கவும். கடை விவரத்தைத் திறந்து Record visit அழுத்தவும்.
+dates|Demo dates and access|தேதிகளும் அணுகலும்
+Use the demo date for due dates. Billing shows the latest month in the supplied records. Manager is a shared demo screen, so use fictional information only.|நினைவூட்டல்களுக்கு மாதிரி தேதியைப் பயன்படுத்தவும். Billing சமீபத்திய பதிவுள்ள மாதத்தைக் காட்டும். Manager பகுதி அனைவருக்கும் பொதுவானது. மாதிரி தகவல்களை மட்டும் பயன்படுத்தவும்.
+# my-day|Plan your day|இன்றைய திட்டம்
+plan|Plan and reorder stops|கடைகளின் வரிசையை மாற்றுதல்
+Select Plan to see your stops. Use Up or Down to change their order. Remove takes a stop off the plan and preserves visit history.|Plan பகுதியில் Up அல்லது Down மூலம் வரிசையை மாற்றவும். Remove செய்தாலும் பழைய சந்திப்புகள் இருக்கும்.
+find|Find outlet and add to plan|கடையைத் தேடிச் சேர்த்தல்
+Search by outlet code, name, town, owner or type. Select Add to plan. Already planned outlets appear under Plan instead of search results.|கடை எண், பெயர், ஊர், உரிமையாளர் அல்லது வகையால் தேடவும். Add to plan அழுத்தவும். ஏற்கெனவே சேர்த்த கடைகளை Plan பகுதியில் காணலாம்.
+suggestions|Suggested outlets and rules|பரிந்துரைக்கப்பட்ட கடைகள்
+Open Suggested and filter for reactivation or follow-ups. Expand Why this outlet to see the records and rule points. Dismiss hides a suggestion. Restore brings it back.|Suggested பகுதியில் விற்பனை குறைந்த கடைகள் அல்லது தொடர் பணிகளைத் தேர்வு செய்யவும். Why this outlet காரணத்தைக் காட்டும். Dismiss மறைக்கும். Restore மீண்டும் காட்டும்.
+rules|Change suggestion settings|பரிந்துரை விதிகள்
+Open the rule settings under Suggested. Adjust the due window, recent months, decline threshold, visit gap or top share. Save to recalculate suggestions for this BDM, or restore defaults. Points reflect rules, not predicted sales.|Suggested பகுதியில் விதிகளைத் திறக்கவும். காலம், விற்பனைச் சரிவு, சந்திப்பு இடைவெளி போன்றவற்றை மாற்றிச் சேமிக்கவும். மதிப்பெண்கள் விதிகளின் அடிப்படையிலானவை.
+due|Due today and overdue|இன்று முடிக்க வேண்டியவை
+Open Due for actions due today or earlier. Select the outlet to check its details. Use Follow-ups for upcoming and completed work.|Due பகுதியில் இன்றைய மற்றும் தாமதமான பணிகளைப் பார்க்கவும். வரவிருக்கும் மற்றும் முடிந்த பணிகளுக்கு Follow-ups செல்லவும்.
+# outlets|Outlet brief|கடை விவரம்
+brief|Read the brief and call the owner|கடை விவரமும் தொடர்பும்
+Check the outlet code, town and owner before starting. Tap a valid phone number to open your dialer. Expand Outlet details for the original profile.|கடை எண், ஊர், உரிமையாளர் ஆகியவற்றை உறுதி செய்யவும். தொலைபேசி எண்ணைத் தொட்டு அழைக்கலாம். Outlet details முழு விவரத்தைக் காட்டும்.
+sales|What to discuss|எதைப் பற்றிப் பேசுவது
+Start with the earliest open commitment. If units fell, ask which models slowed down and check prices and stock. Expand the next question to plan a refill. Confirm any quantity with the owner before recording it.|முதலில் நிலுவைப் பணியைப் பேசவும். விற்பனை குறைந்திருந்தால் மாடல், விலை, இருப்பு குறித்து கேட்கவும். தேவையான எண்ணிக்கையை உரிமையாளரிடம் உறுதி செய்யவும்.
+billing|Read monthly billing|மாத விற்பனை
+Open Billing to compare recorded units and value. A missing month means sales are unknown. An explicit zero means zero was recorded. A missing or zero baseline cannot support a percentage comparison. Billing does not show outstanding debt.|Billing பகுதியில் விற்பனை அளவையும் மதிப்பையும் ஒப்பிடவும். பதிவு இல்லாத மாதமும் பூஜ்ஜிய விற்பனையும் வேறுபட்டவை. இத்தகவல் நிலுவைக் கடனைக் காட்டாது.
+history|History and visit details|சந்திப்பு வரலாறு
+Open History and choose an app visit to view its outcome, evidence and linked actions. Imported visits are self-reported. Expand historical entries to see older notes.|History பகுதியில் சந்திப்பைத் தேர்வு செய்து முடிவு, ஆதாரம் மற்றும் பணிகளைப் பார்க்கவும். இறக்குமதி செய்த பதிவுகள் தனியாகக் காட்டப்படும்.
+# visits|Record a visit|சந்திப்பைப் பதிவு செய்தல்
+confirm|Confirm the outlet|கடையை உறுதி செய்தல்
+Choose Record visit. Scan or enter the QR label and validate it. If the label is missing or you are offline, select Manual confirmation and give a reason. Never use another shop’s code.|Record visit அழுத்தவும். QR குறியீட்டைச் சரிபார்க்கவும். குறியீடு அல்லது இணையம் இல்லையெனில் Manual confirmation தேர்வு செய்து காரணம் எழுதவும்.
+labels|Print QR labels|QR அச்சிடுதல்
+Open printable labels from QR confirmation. Check the code before choosing Print labels. The demo shortcut uses the stored label and does not establish physical presence.|QR பகுதியில் அச்சிடும் பக்கத்தைத் திறந்து கடை எண்ணைச் சரிபார்க்கவும். Print labels அழுத்தவும். QR மட்டும் நேரில் சென்றதற்கான சான்று அல்ல.
+photo-evidence|Capture a photo|புகைப்படம் எடுத்தல்
+Expand Photo evidence and select the category. Allow the live camera, choose front or rear, capture and review. Retake or attach the photo before continuing. A preview alone is lost on refresh. Each photo may request one location reading.|Photo evidence பகுதியில் வகையைத் தேர்வு செய்து கேமராவை அனுமதிக்கவும். படம் எடுத்துச் சரிபார்த்து இணைக்கவும். இணைக்காத படம் பக்கத்தைப் புதுப்பிக்கும்போது மறையும். இருப்பிடம் கேட்கப்படலாம்.
+location|Share location once|இருப்பிடத்தைப் பகிர்தல்
+Open Location and select Share location once. Clear location removes the visit-level reading. If permission is denied, continue and optionally explain why. Photo readings are separate.|Location திறந்து Share location once அழுத்தவும். Clear location மூலம் சந்திப்பு இருப்பிடத்தை நீக்கலாம். அனுமதி இல்லாமலும் தொடரலாம். படத்தின் இருப்பிடம் தனியானது.
+outcome|Enter notes and choose an outcome|சந்திப்பு முடிவு
+Select Enter notes manually to skip audio. Choose the actual outcome. For a completed conversation, enter notes, blocker, order interest and collection discussion. Interest does not confirm an order or payment.|ஒலிப்பதிவு வேண்டாமெனில் Enter notes manually அழுத்தவும். முடிவைத் தேர்வு செய்யவும். உரையாடல் முடிந்தால் குறிப்புகள், தடைகள், ஆர்வம் மற்றும் வசூல் பேச்சைப் பதிவு செய்யவும்.
+save|Review and save|சரிபார்த்துச் சேமித்தல்
+For a completed conversation, add an agreed action, owner and due date on or after the demo date. Select Confirm & Save Visit once. If saving fails, retry the same draft. Discard draft removes unsaved work.|ஒப்புக்கொண்ட பணி, பொறுப்பாளர், தேதியைச் சேர்க்கவும். Confirm & Save Visit அழுத்தவும். தோல்வியடைந்தால் அதே வரைவை மீண்டும் அனுப்பவும். Discard draft வரைவை நீக்கும்.
+otp|Simulated shopkeeper OTP|மாதிரி OTP
+Request a demo code after a completed conversation. Open Shopkeeper demo, match the visit summary, then enter and verify the code in the visit. Request a new code if the summary changes. No real message is sent. Saving is possible without OTP.|உரையாடலுக்குப் பின் மாதிரி OTP கேட்கவும். Shopkeeper demo பகுதியில் விவரத்தைச் சரிபார்த்து குறியீட்டை உள்ளிடவும். உண்மையான செய்தி அனுப்பப்படாது. OTP இல்லாமலும் சேமிக்கலாம்.
+# conversation-ai|Voice and analysis|ஒலிப்பதிவும் பகுப்பாய்வும்
+consent|Ask for consent|ஒப்புதல் பெறுதல்
+Explain recording, storage and manager review before using the microphone. Confirm verbal or written permission only if given. If declined, use manual notes.|ஒலிப்பதிவு, சேமிப்பு, மேலாளர் பார்வை பற்றி முன்பே விளக்கவும். ஒப்புதல் கிடைத்தால் மட்டும் பதிவு செய்யவும். இல்லையெனில் குறிப்புகளை எழுதவும்.
+recording|Record, pause and stop|ஒலிப்பதிவு செய்தல்
+Choose the expected language and allow microphone access. Select Record Conversation. Pause and resume as needed. Stop uploads the audio to the local server. Play it back or retry a failed upload before leaving.|மொழியைத் தேர்வு செய்து மைக்ரோஃபோனை அனுமதிக்கவும். Record Conversation அழுத்தவும். Pause, Resume பயன்படுத்தலாம். Stop செய்ததும் ஒலி சேவையகத்திற்கு அனுப்பப்படும்.
+analysis|Analyze Conversation and edit a transcript|உரையைச் சரிபார்த்தல்
+Analyze Conversation uses a scripted demo transcript, not speech recognition. Open View Transcript and compare it with playback. Correct the text or translation and choose Save & update suggestions. Retry analysis reuses saved text.|Analyze Conversation மாதிரி உரையைப் பயன்படுத்துகிறது. அது உண்மையான பேச்சை மாற்றுவதில்லை. View Transcript திறந்து கேட்டு உரையைத் திருத்தவும். Save & update suggestions அழுத்தவும்.
+suggestions|Accept or reject suggestions|பரிந்துரைகளைச் சரிபார்த்தல்
+Check each quoted excerpt. Accept to populate a field or edit the proposed value first. Reject incorrect suggestions. Check the responsible person and date before accepting a follow-up. Review the final visit form before saving.|மேற்கோளைப் படிக்கவும். சரியானதை ஏற்கவும் அல்லது திருத்தவும். தவறானதை நிராகரிக்கவும். பொறுப்பாளர் மற்றும் தேதியைச் சரிபார்த்து சேமிக்கவும்.
+privacy|Delete recordings and protect privacy|தனியுரிமை
+Delete recording removes the audio, transcript and analysis. Confirmed visit fields remain. The server checks audio retention on startup. Only use test data on this shared demo. Never include secrets or personal details in feedback.|Delete recording ஒலி, உரை மற்றும் பகுப்பாய்வை நீக்கும். உறுதி செய்த சந்திப்பு விவரங்கள் இருக்கும். மாதிரி தரவை மட்டுமே பயன்படுத்தவும்.
+# follow-ups|Follow-ups|தொடர் பணிகள்
+lists|Find a commitment|பணியைத் தேடுதல்
+Check All open, Due today, Overdue, Upcoming or Completed. Open the linked visit to see what was promised. Completed shows up to 25 recent actions.|All open, Due today, Overdue, Upcoming அல்லது Completed தேர்வு செய்யவும். இணைக்கப்பட்ட சந்திப்பில் ஒப்புக்கொண்ட பணியைப் பார்க்கலாம்.
+complete|Mark complete|பணியை முடித்தல்
+Select Mark complete, describe what happened and save. Only close a commitment after the action is finished. The outcome remains self-reported.|பணி முடிந்த பிறகு Mark complete அழுத்தவும். முடிவை எழுதி சேமிக்கவும்.
+reschedule|Reschedule an action|தேதியை மாற்றுதல்
+Select Reschedule. Choose a date on or after the demo date, enter the reason and save. The previous due date remains visible.|Reschedule அழுத்தவும். மாதிரி தேதிக்கு முந்தாத தேதியைத் தேர்வு செய்து காரணத்துடன் சேமிக்கவும்.
+# offline|Offline visits|இணையமில்லா பயன்பாடு
+download|Save plan offline|திட்டத்தைச் சேமித்தல்
+On a trusted device, open the production site over HTTPS or localhost. Add stops to Plan and select Save plan offline. Wait until the saved count matches your stops. Opened briefs are cached too. Check the saved copy timestamp.|நம்பகமான சாதனத்தில் Plan பகுதியில் கடைகளைச் சேர்த்து Save plan offline அழுத்தவும். அனைத்து கடைகளும் சேமிக்கப்படும் வரை காத்திருக்கவும்.
+queue|Queue a visit offline|சந்திப்பை வரிசையில் வைத்தல்
+Open a saved brief, confirm manually and enter notes. Queue visit offline stores the visit and its follow-up on this device. QR verification, media uploads, OTP and changes to existing follow-ups need connectivity.|சேமித்த கடையைத் திறந்து கையால் உறுதி செய்து குறிப்புகளைச் சேர்க்கவும். Queue visit offline அழுத்தவும். QR, படம், ஒலி, OTP ஆகியவற்றுக்கு இணையம் தேவை.
+sync|Retry sync and fix a rejected visit|மீண்டும் அனுப்புதல்
+Reconnect with the same BDM selected. Keep the app open for automatic retries or choose Retry sync. Open Needs review and choose Review draft to correct rejected data. Clearing site storage deletes pending visits.|அதே கணக்கில் இணையத்துடன் செயலியைத் திறக்கவும். Retry sync அழுத்தலாம். Needs review பகுதியில் Review draft மூலம் திருத்தவும். தளத் தரவை அழித்தால் அனுப்பாத பதிவுகள் நீங்கும்.
+# manager|Manager dashboard|மேலாளர் பகுதி
+activity|Filter field activity|சந்திப்புகளை வடிகட்டுதல்
+Open Filters, select BDM, territory, outlet or date range and apply. Dates use visit dates and follow-up due dates. Outcome, acknowledgement and review status narrow structured visits only. Clear filters resets the view. Refresh loads changes.|Filters திறந்து பொறுப்பாளர், பகுதி, கடை அல்லது தேதி தேர்வு செய்து Apply filters அழுத்தவும். Clear filters அனைத்தையும் காட்டும். Refresh புதுப்பிக்கும்.
+metrics|Read activity totals and outcomes|சந்திப்பு எண்ணிக்கைகள்
+App visits count saved forms. Imported logs are counted separately and may repeat. Open commitments include overdue work. Outlets needing attention have an open action due today or earlier. Outcome percentages use the filtered app visit count. With no visits the share is undefined.|செயலியில் சேமித்த சந்திப்புகளும் பழைய பதிவுகளும் தனித்தனியாகக் கணக்கிடப்படும். நிலுவையில் தாமதமான பணிகளும் அடங்கும். முடிவு சதவீதம் தேர்ந்தெடுத்த செயலி சந்திப்புகளின் அடிப்படையில் கணக்கிடப்படும்.
+evidence-review|Review visit evidence|சான்றுகளை ஆய்வு செய்தல்
+Expand a visit to compare photos, time, location accuracy, duplicate warnings and simulated OTP. Review each signal separately. Record a review status and note, then save. A flagged match needs investigation and does not establish fraud.|சந்திப்பைத் திறந்து படம், நேரம், இருப்பிடம், நகல் எச்சரிக்கை, மாதிரி OTP ஆகியவற்றைத் தனித்தனியாக ஆய்வு செய்யவும். முடிவையும் குறிப்பையும் சேமிக்கவும். எச்சரிக்கை மட்டும் மோசடியை உறுதிப்படுத்தாது.
+review|Save manager review|மேலாளர் ஆய்வைச் சேமித்தல்
+Set Review status to indicate whether follow-up is needed. Enter the required note and choose Save manager review. A note adds context without automatically penalizing a BDM. A pending OTP and a photo warning are independent.|தொடர் நடவடிக்கை தேவையா என்பதை Review status மூலம் தேர்வு செய்யவும். குறிப்பை எழுதி Save manager review அழுத்தவும். இது தானாகத் தண்டனை அளிக்காது.
+conversations|Review conversations|உரையாடல்களை ஆய்வு செய்தல்
+Open Conversations for product mentions, recurring issues and activity by BDM or outlet. Expand a recording to compare excerpts with accepted actions. Demo insights may use scripted text. Mentions are not confirmed demand.|Conversations பகுதியில் பொருட்கள், சிக்கல்கள் மற்றும் கடைவாரியான உரையாடல்களைப் பார்க்கவும். மாதிரி உரையையும் உறுதி செய்த பணிகளையும் வேறுபடுத்திப் பார்க்கவும்.
+signals|Understand location and photo warnings|இருப்பிடம் மற்றும் பட எச்சரிக்கைகள்
+The location count includes a visit or photo reading. A duplicate alert can indicate an identical or similar image. Check accuracy before following up on a location discrepancy. Unreviewed visits with either flag need review. Simulated OTP responses are counted separately from real acknowledgements.|சந்திப்பு அல்லது புகைப்பட இருப்பிடம் கணக்கில் சேரும். ஒரே மாதிரியான படங்களையும் இருப்பிடத் துல்லியத்தையும் சரிபார்க்கவும். மாதிரி OTP தனியாகக் கணக்கிடப்படும்.
+territories|Compare territories|பகுதிகளை ஒப்பிடுதல்
+Outlet assignment follows normalized town and territory. Imported visits use the BDM code in the log. Compare assigned outlets, app visits, imported logs and open or overdue actions. Imported entries can overlap or repeat. They should not be counted as verified attendance.|கடைகள், செயலி சந்திப்புகள், இறக்குமதி பதிவுகள் மற்றும் நிலுவைப் பணிகளை ஒப்பிடவும். பழைய பதிவுகள் மீண்டும் இருக்கலாம்.
+quality|Inspect data quality|தரவுத் தரம்
+Open Data quality. Check missing values, unassigned towns and suspected duplicates. Expand the issue log to inspect import errors. Similar outlets remain separate until reviewed.|Data quality பகுதியில் விடுபட்ட விவரங்கள், ஒதுக்கப்படாத ஊர்கள், நகல் கடைகளைப் பார்க்கவும். பிழைப் பதிவைத் திறந்து காரணத்தைச் சரிபார்க்கவும்.
+duplicates|Inspect duplicate outlets and import issues|நகல் கடைகள் மற்றும் இறக்குமதி பிழைகள்
+Compare the normalized town and base name without a trailing “- Branch”. A shared phone number, exact coordinates or matching owner and onboarding date can trigger a warning. Expand the list to see all matches. Open the import log to trace missing or invalid values.|ஊர், கடைப் பெயர், தொலைபேசி, இருப்பிடம் அல்லது உரிமையாளர் மற்றும் சேர்க்கை தேதியை ஒப்பிடவும். முழுப் பட்டியலையும் இறக்குமதிப் பதிவையும் திறந்து பார்க்கவும்.
+# troubleshooting|Troubleshooting|சிக்கல்களுக்கான உதவி
+permissions|Camera or microphone unavailable|கேமரா அல்லது மைக்ரோஃபோன் இயங்கவில்லையா?
+Use HTTPS or localhost. Check site permissions and close other apps using the device. Retry capture. If blocked, continue manually and record the reason.|HTTPS அல்லது localhost பயன்படுத்தவும். அனுமதியைச் சரிபார்த்து பிற செயலிகளை மூடவும். மீண்டும் முயலவும் அல்லது கையால் பதிவு செய்யவும்.
+missing|Outlet or brief unavailable|கடை தெரியவில்லையா?
+Check the selected BDM and territory. Look under Plan before searching. For offline access, reconnect and open the brief or download the plan first.|கணக்கையும் பகுதியையும் சரிபார்க்கவும். Plan பகுதியில் தேடவும். இணையம் இருக்கும்போது கடை விவரத்தை முதலில் சேமிக்கவும்.
+unsaved|Visit did not save|சேமிக்க முடியவில்லையா?
+Check required fields, due date and the sync banner. Reopen the same draft. If storage is full, keep the tab open and retry online. Avoid clearing browser data until pending visits sync.|தேவையான விவரங்கள், தேதி மற்றும் நிலையைச் சரிபார்க்கவும். அதே வரைவைப் பயன்படுத்தவும். இணையத்துடன் மீண்டும் முயலவும். நிலுவைப் பதிவுகளை அனுப்பும் வரை தளத் தரவை அழிக்க வேண்டாம்.
+# faq|Frequently asked questions|பொதுவான கேள்விகள்
+proof|Does a QR code prove a visit?|QR குறியீடு சந்திப்பை உறுதி செய்யுமா?
+No. A QR match identifies a label. Photos, location readings and simulated acknowledgements are separate supporting signals.|இல்லை. QR கடைக் குறியீட்டை மட்டுமே சரிபார்க்கிறது. படம், இருப்பிடம், மாதிரி ஒப்புதல் ஆகியவை துணைத் தகவல்கள்.
+audio|Is audio required?|ஒலிப்பதிவு அவசியமா?
+No. Choose Enter notes manually. If you record, obtain permission first and check the sample transcript before using any suggestion.|இல்லை. Enter notes manually தேர்வு செய்யலாம். பதிவு செய்ய முன் அனுமதி பெறவும்.
+payment|Can I calculate payment due from billing?|விற்பனை பதிவிலிருந்து நிலுவைத் தொகையைக் கணக்கிட முடியுமா?
+No. Billing records sales and credit terms describe an agreement. Neither establishes the current unpaid balance.|இல்லை. விற்பனை விவரமும் கடன் விதிகளும் செலுத்த வேண்டிய தொகையை உறுதி செய்யாது.

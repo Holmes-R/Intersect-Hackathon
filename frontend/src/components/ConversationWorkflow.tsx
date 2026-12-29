@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import type {
@@ -1265,14 +1266,8 @@ export function ConversationWorkflow({
     return (
       <div className="workflow-panel conversation-panel">
         <div className="workflow-identity workflow-identity-compact">
-          <span className="basis-label">Record conversation (live device microphone)</span>
-          <strong>
-            {draft.outlet_code} · Consent {draft.consent_ref || (draft.consent_id ? `#${draft.consent_id}` : "not recorded")}
-          </strong>
-          <span className="small">
-            Consent is recorded before the microphone can start. Audio stays on this device until you stop, then
-            is uploaded privately to the local API.
-          </span>
+          <strong>{draft.outlet_code} · {draft.consent_ref || "Consent required"}</strong>
+          <span className="small">Stopping uploads audio to the local server.</span>
         </div>
         {!draft.consent_id && (
           <InlineNotice tone="warn">
@@ -1300,7 +1295,7 @@ export function ConversationWorkflow({
         )}
         <div className="workflow-subcard conversation-recorder-card">
           <div className="workflow-subcard-head">
-            <strong>Microphone recording</strong>
+            <strong>Microphone <Help topic="conversation-ai.recording" label="recording" /></strong>
             <Pill
               tone={
                 micState === "recording"
@@ -1424,7 +1419,7 @@ export function ConversationWorkflow({
           )}
 
           {hasUploadedRecording && (
-            <p className="muted small">Demo analysis uses a sample transcript, not speech recognition.</p>
+            <p className="muted small">Demo analysis uses a sample transcript. <Help topic="conversation-ai.analysis" label="analysis" /></p>
           )}
           {recordError && (
             <p className="form-error" role="alert">
@@ -1627,7 +1622,7 @@ export function ConversationWorkflow({
                 </div>
               <div className="workflow-subcard conversation-review-card">
                 <div className="workflow-subcard-head">
-                  <strong>Review suggestions</strong>
+                  <strong>Review suggestions <Help topic="conversation-ai.suggestions" label="suggestions" /></strong>
                 </div>
                 <p className="muted small">Accept a suggestion to fill the visit form, or edit it first.</p>
                 {suggestionError && (

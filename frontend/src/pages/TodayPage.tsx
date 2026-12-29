@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { TaskNav } from "../components/TaskNav";
 import { CachedNotice, useRefreshOnSync, SavePlan } from "../components/OfflineStatus";
 import { useEffect, useMemo, useState } from "react";
@@ -419,14 +420,12 @@ export function TodayPage({
 
           )}
           {view === "day-plan" && (
-          <section id="day-plan" className="section" aria-labelledby="plan-heading">
+          <section id="day-plan" className="section" aria-label="Daily plan">
             <SectionHeading
-              title="Today’s plan"
+              title="Today’s plan" action={<Help topic="my-day.plan" label="daily plan" />}
               count={data.plan.length}
             />
-            <p id="plan-heading" className="muted small section-intro">
-              Tap an outlet for its brief.
-            </p>
+
 
             {data.plan.length > 0 && <SavePlan key={data.plan.map(item => item.outlet.outlet_code).join()} data={data} />}
             {data.plan.length === 0 ? (
@@ -539,7 +538,7 @@ export function TodayPage({
           )}
           {view === "day-suggestions" && <>
           <section id="day-suggestions" className="section" aria-labelledby="suggestions-heading">
-            <SectionHeading title="Suggested outlets" count={data.counts.suggestion_count} />
+            <SectionHeading title="Suggested outlets" action={<Help topic="my-day.suggestions" label="suggestions" />} count={data.counts.suggestion_count} />
             <p id="suggestions-heading" className="muted small section-intro">
               Reactivation opportunities first. Add an outlet to your plan or dismiss it.
             </p>

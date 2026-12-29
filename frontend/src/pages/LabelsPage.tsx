@@ -3,7 +3,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import type { BdmSummary, MyDayResponse } from "../types";
-import { formatShortDate, formatMonth } from "../utils";
 import { AlertIcon, BackIcon, ShieldIcon } from "../components/Icons";
 import { EmptyState, ErrorBlock, LoadingBlock, Pill, SectionHeading } from "../components/States";
 
@@ -114,23 +113,7 @@ export function LabelsPage({ bdm }: { bdm: BdmSummary }) {
           }
         />
         <div className="card no-print">
-          <p className="small">
-            Local, outlet-specific demo QR labels for <strong>{bdm.name}</strong> (
-            {bdm.bdm_code} · {bdm.territory ?? bdm.territory_raw}). Payload format:{" "}
-            <code>VC1|OUTLET|&lt;outlet_code&gt;</code>. QR images are generated in your browser; no external
-            QR service or CDN is called.
-          </p>
-          <p className="muted small labels-note">
-            Demo business date {formatShortDate(data.business_date)} · latest reporting month{" "}
-            {formatMonth(data.latest_reporting_month)}. A matching label only confirms which outlet label was
-            scanned; it is not proof of a visit or conversation.
-          </p>
-          {!requestedOutlet && (
-            <p className="muted small">
-              Showing all accessible outlets for this demo BDM. Open a specific outlet and choose “Open
-              printable label” to print only that outlet.
-            </p>
-          )}
+          <p>QR labels identify outlets. They do not verify attendance.</p>
         </div>
 
         {outlets.length === 0 ? (

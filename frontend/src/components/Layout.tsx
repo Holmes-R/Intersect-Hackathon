@@ -1,3 +1,4 @@
+import { Help } from "../help/Help";
 import { NavLink, useLocation } from "react-router-dom";
 import { useEffect, type ReactNode } from "react";
 import type { BdmSummary, BootstrapResponse } from "../types";
@@ -55,6 +56,7 @@ export function Layout({
 
             </span>
           </NavLink>
+          <Help />
           <NavLink
             to="/select"
             className="bdm-chip"
@@ -84,6 +86,7 @@ export function Layout({
 
       <main id="main-content" className="app-main" tabIndex={-1}>{children}</main>
       <div className="app-demo-footnote">
+        <a href="/docs" className="text-link small" target="_blank" rel="noopener">Help Center ↗</a> · {" "}
         <NavLink to="/simulated-shopkeeper" className="text-link small">
           Shopkeeper demo
         </NavLink>

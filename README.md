@@ -320,3 +320,11 @@ The submission video can be recorded from a clean `docker compose up --build` st
 - API reference: [`docs/API.md`](docs/API.md) — base URL `/api`, interactive docs at `/api/docs` (OpenAPI JSON at `/api/openapi.json`) when the API is running.
 - Data rules and assumptions: [`docs/DATA_HANDLING.md`](docs/DATA_HANDLING.md).
 - Typed contracts live in `backend/app/contracts.py` and are mirrored in `frontend/src/types.ts`.
+
+## Help Center
+
+Open **Help** on any BDM or manager screen. A drawer opens on the current topic. The question marks beside individual actions open more specific help. **Take a guided tour** steps through related topics and highlights matching controls when they are present. **Read full guide** opens a separate tab so the visit stays open.
+
+The standalone [Help Center](http://localhost:8080/docs) works without selecting a BDM. Search with Ctrl/Cmd+K, switch between English and Tamil, or copy a section link with #. Each language is saved separately in browser Cache Storage after its first successful load. Offline reopening requires the production app shell on localhost or HTTPS. Feedback needs a connection. Developer Swagger remains at `/api/docs`.
+
+Edit `backend/app/documentation/content.txt` to maintain the shared guide catalog. Each page starts with `# slug|English title|Tamil title`. Each topic uses `id|English title|Tamil title` and the next line contains `English description|Tamil description`. Keep slug and id stable for deep links. Update version metadata in the module and restart/rebuild the API. The next guide load refreshes the saved copy. See [API reference](docs/API.md).

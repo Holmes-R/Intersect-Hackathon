@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config
+from .documentation import router as docs_router
 from . import contracts as c
 from . import conversation_service as cv
 from . import evidence_service as ev
@@ -89,6 +90,9 @@ app = FastAPI(
     redoc_url=None,
     lifespan=lifespan,
 )
+
+
+app.include_router(docs_router)
 
 
 def get_db():
