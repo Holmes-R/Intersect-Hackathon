@@ -232,12 +232,12 @@ function loadDraft(storageKey: string, outletCode: string, suggestedDate: string
       "confirm",
       "consent",
       "record",
-      "transcribe",
-      "insights",
       "review",
       "follow_up",
     ];
-    if (rawStep === "conversation") {
+    if (rawStep === "transcribe" || rawStep === "insights") {
+      restored.step = restored.recording_id ? "record" : "consent";
+    } else if (rawStep === "conversation") {
       // Earlier drafts had a single conversation step; keep their notes in the review step.
       restored.step = "review";
     } else if (rawStep && allowedSteps.includes(rawStep)) {
@@ -371,6 +371,7 @@ export function VisitWorkflow({
   });
   const [touched, setTouched] = useState(restoredFromDraft);
   const [restoredNotice, setRestoredNotice] = useState(restoredFromDraft);
+  const [reviewLocked, setReviewLocked] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [qrInput, setQrInput] = useState("");
   const [qrBusy, setQrBusy] = useState(false);
@@ -1410,27 +1411,14 @@ export function VisitWorkflow({
               ["confirm", "1", "Confirm outlet"],
               ["consent", "2", "Obtain consent"],
               ["record", "3", "Record conversation"],
-              ["transcribe", "4", "Transcribe"],
-              ["insights", "5", "Extract insights"],
-              ["review", "6", "Review & edit"],
-              ["follow_up", "7", "Follow-up & save"],
+              ["review", "4", "Review & edit"],
+              ["follow_up", "5", "Follow-up & save"],
             ] as [WorkflowStep, string, string][]
           ).map(([key, number, label]) => (
             <li
               key={key}
               className={`workflow-step ${draft.step === key ? "workflow-step-active" : ""} ${
-                [
-                  "confirm",
-                  "consent",
-                  "record",
-                  "transcribe",
-                  "insights",
-                  "review",
-                  "follow_up",
-                ].indexOf(draft.step) >
-                ["confirm", "consent", "record", "transcribe", "insights", "review", "follow_up"].indexOf(
-                  key,
-                )
+                ["confirm", "consent", "record", "review", "follow_up"].indexOf(draft.step) > Number(number) - 1
                   ? "workflow-step-done"
                   : ""
               }`}
@@ -1457,6 +1445,7 @@ export function VisitWorkflow({
             setStepError(null);
             updateDraft({ step });
           }}
+          setReviewLocked={setReviewLocked}
           setStepError={setStepError}
         />
 
@@ -2108,19 +2097,20 @@ export function VisitWorkflow({
               <button
                 type="button"
                 className="btn btn-ghost"
+                disabled={reviewLocked}
                 onClick={() => {
                   setStepError(null);
                   updateDraft({
                     step:
                       draft.conversation_mode === "manual" || !draft.recording_id
                         ? "consent"
-                        : "insights",
+                        : "record",
                   });
                 }}
               >
                 Back
               </button>
-              <button type="button" className="btn btn-primary" onClick={goToFollowUp}>
+              <button type="button" className="btn btn-primary" disabled={reviewLocked} onClick={goToFollowUp}>
                 Next: follow-up &amp; save
               </button>
             </div>
@@ -2455,7 +2445,7 @@ export function VisitWorkflow({
                 }}
                 disabled={saving}
               >
-                {saving ? "Saving…" : isCompleted ? "Save visit & create follow-up" : "Save visit outcome"}
+                {saving ? "Saving…" : "Confirm & Save Visit"}
               </button>
             </div>
             <p className="muted small">

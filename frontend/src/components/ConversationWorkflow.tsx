@@ -89,12 +89,14 @@ export function ConversationWorkflow({
   businessDate,
   goToStep,
   setStepError,
+  setReviewLocked,
 }: {
   draft: WorkflowDraft;
   updateDraft: (patch: Partial<WorkflowDraft>) => void;
   workflow: WorkflowContext;
   businessDate: string;
   goToStep: (step: WorkflowStep) => void;
+  setReviewLocked: (locked: boolean) => void;
   setStepError: (message: string | null) => void;
 }) {
   const [detail, setDetail] = useState<ConversationRecordingDetailResponse | null>(null);
@@ -148,9 +150,6 @@ export function ConversationWorkflow({
   const previousRequestIdRef = useRef(draft.client_request_id);
 
   // ---- Transcription / editing state ----
-  const [transcribeBusy, setTranscribeBusy] = useState(false);
-  const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const [transcribeMessage, setTranscribeMessage] = useState<string | null>(null);
   const [transcriptText, setTranscriptText] = useState("");
   const [translationText, setTranslationText] = useState("");
   const [transcriptDirty, setTranscriptDirty] = useState(false);
@@ -161,7 +160,7 @@ export function ConversationWorkflow({
   // ---- Analysis / review state ----
   const [analyzeBusy, setAnalyzeBusy] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
-  const [analyzeMessage, setAnalyzeMessage] = useState<string | null>(null);
+
   const [suggestionEdits, setSuggestionEdits] = useState<Record<number, string>>({});
   const [recommendationEdits, setRecommendationEdits] = useState<
     Record<number, { action?: string; responsible?: string; due_date?: string }>
@@ -285,12 +284,9 @@ export function ConversationWorkflow({
     setTranscriptText("");
     setTranslationText("");
     setTranscriptDirty(false);
-    setTranscribeError(null);
-    setTranscribeMessage(null);
     setTranscriptSaveError(null);
     setTranscriptSaveMessage(null);
     setAnalyzeError(null);
-    setAnalyzeMessage(null);
     setSuggestionEdits({});
     setRecommendationEdits({});
     setSuggestionError(null);
@@ -823,7 +819,7 @@ export function ConversationWorkflow({
     setTranscriptText("");
     setTranslationText("");
     setTranscriptDirty(false);
-    setAnalyzeMessage(null);
+    setAnalyzeError(null);
     setSuggestionEdits({});
     setRecommendationEdits({});
     updateDraft({
@@ -836,46 +832,6 @@ export function ConversationWorkflow({
     });
     setDeleting(false);
   }, [revokeLocalAudioUrl, updateDraft, updateMicState]);
-
-  const runTranscribe = useCallback(
-    async (force = false) => {
-      const recordingId = draftRef.current.recording_id;
-      if (!recordingId) {
-        setTranscribeError("Upload a recording before transcribing.");
-        return;
-      }
-      setTranscribeBusy(true);
-      setTranscribeError(null);
-      setTranscribeMessage(null);
-      setStepError(null);
-      try {
-        const response = await api.transcribeConversation(recordingId, force);
-        setDetail((previous) =>
-          previous
-            ? {
-                ...previous,
-                recording: response.recording,
-                transcript: response.transcript,
-                analysis: force ? null : previous.analysis,
-              }
-            : previous,
-        );
-        setTranscriptText(response.transcript.transcript);
-        setTranslationText(response.transcript.translation);
-        setTranscriptDirty(false);
-        setTranscribeMessage(response.message);
-      } catch (error) {
-        setTranscribeError(
-          error instanceof ApiError
-            ? error.detail
-            : "Transcription failed. Check the API connection and retry, or continue with manual notes.",
-        );
-      } finally {
-        setTranscribeBusy(false);
-      }
-    },
-    [setStepError],
-  );
 
   const saveTranscriptEdits = useCallback(async (): Promise<boolean> => {
     const recordingId = draftRef.current.recording_id;
@@ -927,39 +883,44 @@ export function ConversationWorkflow({
     }
   }, [transcriptText, translationText]);
 
-  const runAnalyze = useCallback(async () => {
-    const recordingId = draftRef.current.recording_id;
-    if (!recordingId) {
-      setAnalyzeError("Upload and transcribe a recording before extracting insights.");
-      return;
-    }
-    setAnalyzeBusy(true);
-    setAnalyzeError(null);
-    setAnalyzeMessage(null);
+  useEffect(() => {
+    setReviewLocked(analyzeBusy || transcriptDirty || transcriptSaving);
+    return () => setReviewLocked(false);
+  }, [analyzeBusy, transcriptDirty, transcriptSaving, setReviewLocked]);
+
+  const runAnalyze = async () => {
+    const id = draft.recording_id;
+    if (!id || analyzeBusy || detail?.recording.id !== id) return;
+    const current = () => draftRef.current.recording_id === id;
     setStepError(null);
+    setAnalyzeError(null);
+    goToStep("review");
+    if (draft.step === "record") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (detail.analysis && !detail.analysis.stale && !transcriptDirty) return;
+
+    setAnalyzeBusy(true);
     try {
-      const response = await api.analyzeConversation(recordingId);
-      setDetail((previous) =>
-        previous
-          ? {
-              ...previous,
-              recording: response.recording,
-              transcript: response.transcript,
-              analysis: response.analysis,
-            }
-          : previous,
-      );
-      setAnalyzeMessage(response.message);
+      if (transcriptDirty && !(await saveTranscriptEdits())) return;
+      if (!current()) return;
+      if (!detail.transcript) {
+        const result = await api.transcribeConversation(id);
+        if (!current()) return;
+        setDetail(previous => previous && { ...previous, transcript: result.transcript });
+      }
+      const result = await api.analyzeConversation(id);
+      if (!current()) return;
+      setDetail(previous => previous && {
+        ...previous,
+        recording: result.recording,
+        transcript: result.transcript,
+        analysis: result.analysis,
+      });
     } catch (error) {
-      setAnalyzeError(
-        error instanceof ApiError
-          ? error.detail
-          : "Could not extract insights. Check the API connection and retry, or continue with manual notes.",
-      );
+      if (current()) setAnalyzeError(error instanceof ApiError ? error.detail : "Analysis failed. Retry or enter visit notes below.");
     } finally {
       setAnalyzeBusy(false);
     }
-  }, [setStepError]);
+  };
 
   const applySuggestion = useCallback(
     (field: FieldSuggestionField, value: string) => {
@@ -1134,19 +1095,6 @@ export function ConversationWorkflow({
     },
     [businessDate, recommendationEdits, setStepError, updateDraft],
   );
-
-  const handleTranscribeNext = useCallback(async () => {
-    if (transcriptDirty) {
-      const saved = await saveTranscriptEdits();
-      if (!saved) return;
-    }
-    if (!detailRef.current?.transcript) {
-      setTranscriptSaveError("Generate or enter a transcript before continuing.");
-      return;
-    }
-    goToStep("insights");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [goToStep, saveTranscriptEdits, transcriptDirty]);
 
   const analysis = detail?.analysis ?? null;
   const transcript = detail?.transcript ?? null;
@@ -1433,7 +1381,7 @@ export function ConversationWorkflow({
             <div className="button-row recorder-buttons">
               {!isCaptureActive && !hasUploadedRecording && !recordingBlob && (
                 <button type="button" className="btn btn-primary" onClick={() => void startRecording()}>
-                  Start recording
+                  Record Conversation
                 </button>
               )}
               {micState === "requesting" && (
@@ -1481,13 +1429,10 @@ export function ConversationWorkflow({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => {
-                      setStepError(null);
-                      goToStep("transcribe");
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
+                    disabled={deleting || detailLoading || !detail}
+                    onClick={() => void runAnalyze()}
                   >
-                    Continue to transcription
+                    {analysis && !analysis.stale ? "Review suggestions" : "Analyze Conversation"}
                   </button>
                   <button
                     type="button"
@@ -1502,6 +1447,9 @@ export function ConversationWorkflow({
             </div>
           )}
 
+          {hasUploadedRecording && (
+            <p className="muted small">Demo analysis uses a sample transcript, not speech recognition.</p>
+          )}
           {recordError && (
             <p className="form-error" role="alert">
               <AlertIcon width={15} height={15} style={{ verticalAlign: "-2px", marginRight: 4 }} />
@@ -1584,401 +1532,6 @@ export function ConversationWorkflow({
     );
   }
 
-  if (draft.step === "transcribe") {
-    return (
-      <div className="workflow-panel conversation-panel">
-        <div className="workflow-identity workflow-identity-compact">
-          <span className="basis-label">Transcribe conversation</span>
-          <strong>
-            {draft.recording_ref || recording?.recording_ref || "Conversation recording"} ·{" "}
-            {draft.consent_ref || "consent recorded"}
-          </strong>
-          <span className="small">
-            AI transcription for Tamil, English and mixed Tanglish. Output is editable; review before extracting
-            insights.
-          </span>
-        </div>
-        {!draft.recording_id && !detail ? (
-          <InlineNotice tone="warn">
-            <strong>No recording uploaded.</strong> Upload a consented recording first, or continue with manual
-            visit notes.
-            <div className="button-row">
-              <button type="button" className="btn btn-secondary btn-small" onClick={() => goToStep("record")}>
-                Back to recording
-              </button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void skipRecordingToManual()}>
-                Continue with manual notes
-              </button>
-            </div>
-          </InlineNotice>
-        ) : (
-          <>
-            <InlineNotice tone="info">
-              <strong>Transcription provider:</strong>{" "}
-              {workflow.transcription_provider_label || "Deterministic local demo transcriber — not real speech recognition"}.
-              <br />
-              In this local demo configuration the transcription provider does not perform real speech
-              recognition; it returns a deterministic sample mapped to the uploaded audio. AI output may be wrong
-              and must be reviewed and edited.
-            </InlineNotice>
-            {detailLoading && (
-              <p className="muted small" role="status">
-                Loading recording details…
-              </p>
-            )}
-            {detailError && (
-              <div className="form-error" role="alert">
-                {detailError}
-                <div className="button-row">
-                  <button type="button" className="btn btn-secondary btn-small" onClick={() => goToStep("record")}>
-                    Back to recording
-                  </button>
-                </div>
-              </div>
-            )}
-            {transcribeError && (
-              <div className="form-error" role="alert">
-                <strong>Transcription failed.</strong> {transcribeError}
-                <div className="button-row">
-                  <button type="button" className="btn btn-primary btn-small" onClick={() => void runTranscribe(false)}>
-                    Retry transcription
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-small" onClick={() => void skipRecordingToManual()}>
-                    Continue with manual notes
-                  </button>
-                </div>
-              </div>
-            )}
-            {!transcript && !transcribeBusy && (
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void runTranscribe(false)}
-                  disabled={!draft.recording_id}
-                >
-                  Transcribe recording
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={() => void skipRecordingToManual()}
-                >
-                  Skip AI transcription — enter notes manually
-                </button>
-              </div>
-            )}
-            {transcribeBusy && (
-              <p className="muted small" role="status">
-                <span className="spinner spinner-inline" aria-hidden="true" /> Transcribing recording with the
-                configured local provider…
-              </p>
-            )}
-            {transcribeMessage && (
-              <p className="muted small" role="status">
-                {transcribeMessage}
-              </p>
-            )}
-            {transcript && (
-              <div className="workflow-subcard conversation-transcript-card">
-                <div className="workflow-subcard-head">
-                  <strong>Editable transcript &amp; English translation</strong>
-                  <div className="chip-row">
-                    <Pill tone={transcript.is_mock ? "warn" : "info"}>
-                      {transcript.is_mock ? "Demo / mock AI provider" : "Configured AI provider"}
-                    </Pill>
-                    <Pill tone="neutral">{transcript.language_label}</Pill>
-                    {transcript.pii_redacted && <Pill tone="info">PII masked</Pill>}
-                    {(transcript.is_edited || transcript.translation_edited) && (
-                      <Pill tone="good">Edited by BDM</Pill>
-                    )}
-                  </div>
-                </div>
-                <p className="muted small">{transcript.notice}</p>
-                <div className="form-row">
-                  <label className="form-label" htmlFor="conversation-transcript">
-                    Transcript <span className="required">Review &amp; edit</span>
-                  </label>
-                  <textarea
-                    id="conversation-transcript"
-                    className="input textarea transcript-textarea"
-                    rows={9}
-                    maxLength={20000}
-                    value={transcriptText}
-                    onChange={(event) => {
-                      setTranscriptText(event.target.value);
-                      setTranscriptDirty(true);
-                      setTranscriptSaveError(null);
-                    }}
-                    disabled={transcriptSaving || transcribeBusy}
-                  />
-                  <span className="muted small">
-                    Original provider output is kept separately for audit; your edits are stored as the reviewed
-                    transcript.
-                  </span>
-                </div>
-                <div className="form-row">
-                  <label className="form-label" htmlFor="conversation-translation">
-                    English translation <span className="muted">(editable)</span>
-                  </label>
-                  <textarea
-                    id="conversation-translation"
-                    className="input textarea transcript-textarea"
-                    rows={8}
-                    maxLength={20000}
-                    value={translationText}
-                    onChange={(event) => {
-                      setTranslationText(event.target.value);
-                      setTranscriptDirty(true);
-                      setTranscriptSaveError(null);
-                    }}
-                    disabled={transcriptSaving || transcribeBusy}
-                  />
-                </div>
-                {transcriptSaveError && (
-                  <p className="form-error" role="alert">
-                    {transcriptSaveError}
-                  </p>
-                )}
-                {transcriptSaveMessage && (
-                  <p className="muted small" role="status">
-                    {transcriptSaveMessage}
-                  </p>
-                )}
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => void saveTranscriptEdits()}
-                    disabled={transcriptSaving || transcribeBusy || !transcriptDirty}
-                  >
-                    {transcriptSaving ? "Saving transcript…" : "Save transcript & translation edits"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small"
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Re-run transcription? This replaces the transcript and clears existing AI insights/suggestions for this recording.",
-                        )
-                      ) {
-                        void runTranscribe(true);
-                      }
-                    }}
-                    disabled={transcribeBusy || transcriptSaving}
-                  >
-                    {transcribeBusy ? "Transcribing…" : "Re-transcribe (replaces edits)"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small"
-                    onClick={() => void skipRecordingToManual()}
-                    disabled={transcribeBusy || transcriptSaving}
-                  >
-                    Skip AI &amp; enter notes manually
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  setStepError(null);
-                  goToStep("record");
-                }}
-                disabled={transcriptSaving || transcribeBusy}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleTranscribeNext()}
-                disabled={!transcript || transcriptSaving || transcribeBusy}
-              >
-                {transcriptDirty ? "Save edits & continue to insights" : "Next: extract business insights"}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    );
-  }
-
-  if (draft.step === "insights") {
-    return (
-      <div className="workflow-panel conversation-panel">
-        <div className="workflow-identity workflow-identity-compact">
-          <span className="basis-label">Extract business insights</span>
-          <strong>
-            {draft.recording_ref || recording?.recording_ref || "Conversation"} ·{" "}
-            {transcript ? `Transcript reviewed (${transcript.language_label})` : "No transcript yet"}
-          </strong>
-          <span className="small">
-            AI extracts only from the transcript and cites a real excerpt for every insight. Missing information is
-            not invented.
-          </span>
-        </div>
-        <InlineNotice tone="demo">
-          <strong>AI intelligence provider:</strong>{" "}
-          {workflow.intelligence_provider_label || "Deterministic local rule-based demo analysis — not a production LLM"}.
-          <br />
-          {workflow.conversation_limitations?.slice(0, 3).join(" ") ||
-            "AI outputs are labelled suggestions only and are not proof of attendance, a sale, a payment or authenticity."}
-        </InlineNotice>
-        {!transcript ? (
-          <InlineNotice tone="warn">
-            <strong>Transcript required.</strong> Generate and review a transcript before extracting insights.
-            <div className="button-row">
-              <button type="button" className="btn btn-secondary btn-small" onClick={() => goToStep("transcribe")}>
-                Back to transcription
-              </button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void skipRecordingToManual()}>
-                Continue with manual notes
-              </button>
-            </div>
-          </InlineNotice>
-        ) : (
-          <>
-            {!analysis && !analyzeBusy && (
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void runAnalyze()}
-                  disabled={!draft.recording_id}
-                >
-                  Extract business insights from transcript
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onClick={() => void skipRecordingToManual()}
-                >
-                  Skip AI insights — enter notes manually
-                </button>
-              </div>
-            )}
-            {analyzeBusy && (
-              <p className="muted small" role="status">
-                <span className="spinner spinner-inline" aria-hidden="true" /> Extracting grounded insights from
-                the reviewed transcript…
-              </p>
-            )}
-            {analyzeError && (
-              <div className="form-error" role="alert">
-                <strong>Insight extraction failed.</strong> {analyzeError}
-                <div className="button-row">
-                  <button type="button" className="btn btn-primary btn-small" onClick={() => void runAnalyze()}>
-                    Retry extraction
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-small" onClick={() => void skipRecordingToManual()}>
-                    Continue with manual notes
-                  </button>
-                </div>
-              </div>
-            )}
-            {analyzeMessage && (
-              <p className="muted small" role="status">
-                {analyzeMessage}
-              </p>
-            )}
-            {analysis && (
-              <div className="workflow-subcard conversation-analysis-card">
-                <div className="workflow-subcard-head">
-                  <strong>AI-generated conversation insights</strong>
-                  <div className="chip-row">
-                    <Pill tone={analysis.is_mock ? "warn" : "info"}>
-                      {analysis.is_mock ? "Demo rule-based AI" : "Configured AI provider"}
-                    </Pill>
-                    {analysis.stale && <Pill tone="bad">Stale — transcript changed</Pill>}
-                    <Pill tone="neutral">{analysis.insights.length} insight(s)</Pill>
-                  </div>
-                </div>
-                <p className="muted small">{analysis.provider_label}. {analysis.limitation}</p>
-                {analysis.stale && (
-                  <InlineNotice tone="warn">
-                    The transcript changed after this analysis was extracted, so these insights and
-                    suggestions may be outdated. Re-extract insights before reviewing them.
-                  </InlineNotice>
-                )}
-                <div className="ai-summary-box">
-                  <span className="workflow-tag">AI summary — suggestion only, not BDM-confirmed</span>
-                  <p className="small">{analysis.summary}</p>
-                </div>
-                {analysis.insights.length === 0 ? (
-                  <p className="muted small">
-                    No grounded business insights were detected in the transcript. Do not infer facts that are not
-                    in the transcript; continue with manual notes.
-                  </p>
-                ) : (
-                  <ul className="insight-list">
-                    {analysis.insights.map((insight) => (
-                      <li key={insight.id} className="insight-item">
-                        <div className="insight-head">
-                          <Pill tone="info">{insight.category_label}</Pill>
-                          {insight.topic && <span className="muted small">Topic: {insight.topic}</span>}
-                        </div>
-                        <p className="small">{insight.text}</p>
-                        <blockquote className="excerpt-quote">
-                          <span className="muted small">Cited transcript excerpt</span>
-                          <p>{insight.excerpt}</p>
-                        </blockquote>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => void runAnalyze()}
-                    disabled={analyzeBusy}
-                  >
-                    {analyzeBusy ? "Re-extracting…" : "Re-extract insights"}
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => {
-                  setStepError(null);
-                  goToStep("transcribe");
-                }}
-                disabled={analyzeBusy}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setStepError(null);
-                  goToStep("review");
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                disabled={analyzeBusy || !analysis || analysis.stale}
-              >
-                Next: review &amp; edit suggestions
-              </button>
-            </div>
-            {analysis?.stale && (
-              <p className="muted small">
-                Re-extract insights for the edited transcript to unlock review and edit.
-              </p>
-            )}
-          </>
-        )}
-      </div>
-    );
-  }
-
   if (draft.step === "review") {
     return (
       <div className="conversation-review-panel">
@@ -1999,79 +1552,113 @@ export function ConversationWorkflow({
                 {detailError}
               </div>
             )}
-            {!detail && !detailLoading && draft.recording_id && (
-              <InlineNotice tone="info">
-                Recording {draft.recording_ref || `#${draft.recording_id}`} is attached. Transcript and AI
-                suggestions are not loaded yet.
-                <div className="button-row">
-                  <button type="button" className="btn btn-secondary btn-small" onClick={() => goToStep("transcribe")}>
-                    Go to transcription
-                  </button>
-                </div>
-              </InlineNotice>
+            {transcript?.is_mock && (
+              <InlineNotice tone="warn">Demo transcript. Check the sample against the recording before accepting suggestions.</InlineNotice>
             )}
-            {detail && !analysis && (
-              <InlineNotice tone="info">
-                No AI insights have been extracted for this recording yet. You can fill the visit fields manually
-                below, or extract insights first.
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => void runAnalyze()}
-                    disabled={!transcript || analyzeBusy}
-                  >
-                    {analyzeBusy ? "Extracting…" : "Extract insights now"}
-                  </button>
-                  {!transcript && (
-                    <button type="button" className="btn btn-ghost btn-small" onClick={() => goToStep("transcribe")}>
-                      Go to transcription
-                    </button>
-                  )}
+            {transcript && (
+              <details className="workflow-subcard conversation-transcript-card inline-details">
+                <summary>View Transcript · {transcript.language_label}</summary>
+                {effectiveAudioUrl && <audio controls src={effectiveAudioUrl} className="recorder-audio" preload="metadata" />}
+                <div className="form-row">
+                  <label className="form-label" htmlFor="conversation-transcript">
+                    Transcript <span className="required">Review &amp; edit</span>
+                  </label>
+                  <textarea
+                    id="conversation-transcript"
+                    className="input textarea transcript-textarea"
+                    rows={5}
+                    maxLength={20000}
+                    value={transcriptText}
+                    onChange={(event) => {
+                      setTranscriptText(event.target.value);
+                      setTranscriptDirty(true);
+                      setTranscriptSaveError(null);
+                    }}
+                    disabled={transcriptSaving || analyzeBusy}
+                  />
+                  <span className="muted small">
+                    Original provider output is kept separately for audit; your edits are stored as the reviewed
+                    transcript.
+                  </span>
                 </div>
-                {analyzeError && (
-                  <p className="form-error" role="alert">
-                    {analyzeError}
-                  </p>
-                )}
-              </InlineNotice>
-            )}
-            {analysis && analysis.stale && (
-              <InlineNotice tone="warn">
-                <strong>AI analysis is stale.</strong> The transcript changed after these suggestions were
-                extracted. Re-extract insights before applying them to visit fields.
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => void runAnalyze()}
-                    disabled={analyzeBusy}
-                  >
-                    {analyzeBusy ? "Re-extracting…" : "Re-extract insights"}
-                  </button>
+                <div className="form-row">
+                  <label className="form-label" htmlFor="conversation-translation">
+                    English translation <span className="muted">(editable)</span>
+                  </label>
+                  <textarea
+                    id="conversation-translation"
+                    className="input textarea transcript-textarea"
+                    rows={4}
+                    maxLength={20000}
+                    value={translationText}
+                    onChange={(event) => {
+                      setTranslationText(event.target.value);
+                      setTranscriptDirty(true);
+                      setTranscriptSaveError(null);
+                    }}
+                    disabled={transcriptSaving || analyzeBusy}
+                  />
                 </div>
-              </InlineNotice>
+                {transcriptSaveError && <p className="form-error" role="alert">{transcriptSaveError}</p>}
+                {transcriptSaveMessage && !transcriptDirty && <p role="status">{transcriptSaveMessage}</p>}
+              </details>
             )}
-            {analyzeError && analysis && (
-              <p className="form-error" role="alert">
-                {analyzeError}
+            {analyzeBusy && (
+              <p role="status"><span className="spinner spinner-inline" aria-hidden="true" />{" "}
+                {transcriptSaving ? "Saving edits…" : transcript ? "Finding suggestions…" : "Preparing transcript…"}
               </p>
             )}
-            {analysis && !analysis.stale && (
+            {analyzeError && <p className="form-error" role="alert">{analyzeError}</p>}
+            {detail && !analyzeBusy && (transcriptDirty || !analysis || analysis.stale) && (
+              <div className="button-row">
+                <button type="button" className="btn btn-primary" onClick={() => void runAnalyze()}>
+                  {transcriptDirty ? "Save & update suggestions" : analyzeError ? "Retry analysis" : "Analyze Conversation"}
+                </button>
+                {transcriptDirty && transcript && (
+                  <button type="button" className="btn btn-ghost" onClick={() => {
+                    setTranscriptText(transcript.transcript);
+                    setTranslationText(transcript.translation);
+                    setTranscriptDirty(false);
+                    setTranscriptSaveError(null);
+                  }}>Discard edits</button>
+                )}
+              </div>
+            )}
+            {analysis && !analysis.stale && !transcriptDirty && !analyzeBusy && (
+              <>
+                <div className="ai-summary-box">
+                  <strong>Conversation summary</strong>
+                  <p>{analysis.summary}</p>
+                  <details className="inline-details">
+                    <summary>View insights ({analysis.insights.length})</summary>
+                    {analysis.insights.length === 0 ? (
+                      <p className="muted small">
+                        No insights found. Enter visit notes below.
+                      </p>
+                    ) : (
+                      <ul className="insight-list">
+                        {analysis.insights.map((insight) => (
+                          <li key={insight.id} className="insight-item">
+                            <div className="insight-head">
+                              <Pill tone="info">{insight.category_label}</Pill>
+                              {insight.topic && <span className="muted small">Topic: {insight.topic}</span>}
+                            </div>
+                            <p className="small">{insight.text}</p>
+                            <blockquote className="excerpt-quote">
+                              <span className="muted small">Cited transcript excerpt</span>
+                              <p>{insight.excerpt}</p>
+                            </blockquote>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                </div>
               <div className="workflow-subcard conversation-review-card">
                 <div className="workflow-subcard-head">
-                  <strong>AI field suggestions &amp; follow-up recommendations — review before saving</strong>
-                  <div className="chip-row">
-                    <Pill tone="warn">AI suggestions — not BDM-confirmed</Pill>
-                    <Pill tone="neutral">{analysis.suggestions.length} field suggestion(s)</Pill>
-                    <Pill tone="neutral">{analysis.follow_up_recommendations.length} follow-up suggestion(s)</Pill>
-                  </div>
+                  <strong>Review suggestions</strong>
                 </div>
-                <p className="muted small">
-                  Every suggestion cites a transcript excerpt. Nothing is applied or saved as confirmed until you
-                  accept/edit it. Accepted field suggestions are applied to the editable fields below, where you
-                  remain responsible for the final BDM-confirmed values.
-                </p>
+                <p className="muted small">Accept a suggestion to fill the visit form, or edit it first.</p>
                 {suggestionError && (
                   <p className="form-error" role="alert">
                     {suggestionError}
@@ -2413,6 +2000,7 @@ export function ConversationWorkflow({
                   </div>
                 )}
               </div>
+              </>
             )}
           </>
         )}

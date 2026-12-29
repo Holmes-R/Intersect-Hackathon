@@ -35,8 +35,6 @@ export type WorkflowStep =
   | "confirm"
   | "consent"
   | "record"
-  | "transcribe"
-  | "insights"
   | "review"
   | "follow_up";
 export type ConversationInsightCategory =
