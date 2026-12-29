@@ -1519,7 +1519,7 @@ export function ConversationWorkflow({
               </div>
             )}
             {transcript?.is_mock && (
-              <InlineNotice tone="warn">Demo transcript. Check the sample against the recording before accepting suggestions.</InlineNotice>
+              <InlineNotice tone="warn">Demo transcript · check before accepting.</InlineNotice>
             )}
             {transcript && (
               <details className="workflow-subcard conversation-transcript-card inline-details">
@@ -1542,10 +1542,6 @@ export function ConversationWorkflow({
                     }}
                     disabled={transcriptSaving || analyzeBusy}
                   />
-                  <span className="muted small">
-                    Original provider output is kept separately for audit; your edits are stored as the reviewed
-                    transcript.
-                  </span>
                 </div>
                 <div className="form-row">
                   <label className="form-label" htmlFor="conversation-translation">
@@ -1592,11 +1588,9 @@ export function ConversationWorkflow({
             )}
             {analysis && !analysis.stale && !transcriptDirty && !analyzeBusy && (
               <>
-                <div className="ai-summary-box">
-                  <strong>Conversation summary</strong>
-                  <p>{analysis.summary}</p>
-                  <details className="inline-details">
-                    <summary>View insights ({analysis.insights.length})</summary>
+                <details className="ai-summary-box inline-details review-disclosure">
+                    <summary>AI summary &amp; insights ({analysis.insights.length})</summary>
+                    <p>{analysis.summary}</p>
                     {analysis.insights.length === 0 ? (
                       <p className="muted small">
                         No insights found. Enter visit notes below.
@@ -1618,13 +1612,16 @@ export function ConversationWorkflow({
                         ))}
                       </ul>
                     )}
-                  </details>
-                </div>
+                </details>
               <div className="workflow-subcard conversation-review-card">
                 <div className="workflow-subcard-head">
-                  <strong>Review suggestions <Help topic="conversation-ai.suggestions" label="suggestions" /></strong>
+                  <strong>AI suggestions <Help topic="conversation-ai.suggestions" label="suggestions" /></strong>
                 </div>
-                <p className="muted small">Accept a suggestion to fill the visit form, or edit it first.</p>
+                <details className="inline-details review-disclosure">
+                  <summary>
+                    <span>Visit fields ({analysis.suggestions.length})</span>
+                    <span className="disclosure-count">{analysis.suggestions.filter(item => item.status === "pending").length} pending</span>
+                  </summary>
                 {suggestionError && (
                   <p className="form-error" role="alert">
                     {suggestionError}
@@ -1637,7 +1634,7 @@ export function ConversationWorkflow({
                 )}
                 {analysis.suggestions.length === 0 ? (
                   <p className="muted small">
-                    No grounded field suggestions were extracted. Fill the fields manually below.
+                    No suggestions. Enter notes manually.
                   </p>
                 ) : (
                   <div className="suggestion-list">
@@ -1647,13 +1644,13 @@ export function ConversationWorkflow({
                         suggestionEdits[suggestion.id] ?? suggestion.final_value ?? suggestion.suggested_value;
                       const inputId = `suggestion-${suggestion.id}`;
                       return (
-                        <div
+                        <details
                           key={suggestion.id}
-                          className={`suggestion-card suggestion-${suggestion.status}`}
+                          className={`suggestion-card suggestion-${suggestion.status} inline-details review-disclosure review-item`}
                         >
-                          <div className="suggestion-head">
+                          <summary className="suggestion-head">
                             <strong>{suggestion.field_label}</strong>
-                            <div className="chip-row">
+                            <span className="chip-row">
                               <Pill tone={suggestionTone(suggestion.status)}>
                                 {suggestion.status === "pending"
                                   ? "Pending BDM review"
@@ -1661,11 +1658,9 @@ export function ConversationWorkflow({
                                     ? "Accepted by BDM"
                                     : "Rejected by BDM"}
                               </Pill>
-                              {suggestion.reviewed_at && (
-                                <span className="muted small">{formatTimestamp(suggestion.reviewed_at)}</span>
-                              )}
-                            </div>
-                          </div>
+                            </span>
+                          </summary>
+                          {suggestion.reviewed_at && <p className="muted small">Reviewed {formatTimestamp(suggestion.reviewed_at)}</p>}
                           <blockquote className="excerpt-quote">
                             <span className="muted small">Cited transcript excerpt</span>
                             <p>{suggestion.excerpt}</p>
@@ -1673,7 +1668,7 @@ export function ConversationWorkflow({
                           <p className="muted small">{suggestion.rationale}</p>
                           <div className="form-row">
                             <label className="form-label" htmlFor={inputId}>
-                              Review / edit value before accepting
+                              Suggested value
                             </label>
                             {suggestion.field_name === "outcome" ? (
                               <select
@@ -1802,18 +1797,19 @@ export function ConversationWorkflow({
                               Reject
                             </button>
                           </div>
-                        </div>
+                        </details>
                       );
                     })}
                   </div>
                 )}
+                </details>
 
-                <h4 className="workflow-subhead">AI follow-up recommendations</h4>
-                <p className="muted small">
-                  Accepting a recommendation creates or updates a persistent follow-up commitment that is attached
-                  to this visit when you save. You can reject or edit it first. A follow-up is a planned action, not
-                  proof that anything was paid or sold.
-                </p>
+                <details className="inline-details review-disclosure">
+                  <summary>
+                    <span>AI follow-up suggestions ({analysis.follow_up_recommendations.length})</span>
+                    <span className="disclosure-count">{analysis.follow_up_recommendations.filter(item => item.status === "pending").length} pending</span>
+                  </summary>
+                <p className="muted small">Accepted suggestions create follow-ups.</p>
                 {recommendationError && (
                   <p className="form-error" role="alert">
                     {recommendationError}
@@ -1826,8 +1822,7 @@ export function ConversationWorkflow({
                 )}
                 {analysis.follow_up_recommendations.length === 0 ? (
                   <p className="muted small">
-                    No grounded follow-up recommendations were extracted. You can still add a follow-up manually
-                    below.
+                    No suggestions. Add a follow-up manually.
                   </p>
                 ) : (
                   <div className="recommendation-list">
@@ -1845,15 +1840,14 @@ export function ConversationWorkflow({
                       const dueValue =
                         edit.due_date ?? recommendation.final_due_date ?? recommendation.suggested_due_date;
                       return (
-                        <div
+                        <details
                           key={recommendation.id}
-                          className={`suggestion-card suggestion-${recommendation.status}`}
+                          className={`suggestion-card suggestion-${recommendation.status} inline-details review-disclosure review-item`}
                         >
-                          <div className="suggestion-head">
-                            <div>
-                              <span className="workflow-tag">{recommendation.kind_label}</span>
+                          <summary className="suggestion-head">
+                            <span>
                               <strong className="block-title">{recommendation.title}</strong>
-                            </div>
+                            </span>
                             <Pill tone={suggestionTone(recommendation.status)}>
                               {recommendation.status === "pending"
                                 ? "Pending BDM review"
@@ -1863,7 +1857,8 @@ export function ConversationWorkflow({
                                     : "Accepted"
                                   : "Rejected by BDM"}
                             </Pill>
-                          </div>
+                          </summary>
+                          <span className="workflow-tag">{recommendation.kind_label}</span>
                           <p className="small">{recommendation.detail}</p>
                           <blockquote className="excerpt-quote">
                             <span className="muted small">Cited transcript excerpt</span>
@@ -1960,11 +1955,12 @@ export function ConversationWorkflow({
                               Reject
                             </button>
                           </div>
-                        </div>
+                        </details>
                       );
                     })}
                   </div>
                 )}
+                </details>
               </div>
               </>
             )}
@@ -1983,7 +1979,7 @@ export function ConversationWorkflow({
       return (
         <div className="conversation-save-summary">
           <p className="muted small">
-            Conversation recorded manually without audio, transcript or AI analysis.
+            Manual notes · no recording.
           </p>
         </div>
       );
@@ -1991,7 +1987,7 @@ export function ConversationWorkflow({
     return (
       <div className="conversation-save-summary">
         <div className="workflow-subcard-head">
-          <strong>Conversation summary attached to this visit</strong>
+          <strong>Conversation attached</strong>
           <div className="chip-row">
             {draft.recording_id ? (
               <Pill tone="info">Recording {draft.recording_ref || `#${draft.recording_id}`}</Pill>
@@ -2009,12 +2005,11 @@ export function ConversationWorkflow({
           </div>
         </div>
         <p className="muted small">
-          AI transcript, insights and suggestions are supporting context only — not proof of attendance, a sale,
-          a payment or authenticity. Visit fields and follow-ups saved from this screen are BDM-confirmed values.
+          Demo AI context · confirm your visit details before saving.
         </p>
         {acceptedSuggestions.length > 0 && (
-          <div className="ai-applied-list">
-            <strong className="small">AI field suggestions accepted by BDM (applied to fields below)</strong>
+          <details className="ai-applied-list inline-details review-disclosure">
+            <summary>Accepted visit fields ({acceptedSuggestions.length})</summary>
             <ul className="plain-list">
               {acceptedSuggestions.map((item) => (
                 <li key={item.id} className="small">
@@ -2022,11 +2017,11 @@ export function ConversationWorkflow({
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
         )}
         {acceptedRecommendations.length > 0 && (
-          <div className="ai-applied-list">
-            <strong className="small">Persistent follow-ups from accepted recommendations</strong>
+          <details className="ai-applied-list inline-details review-disclosure">
+            <summary>Accepted follow-ups ({acceptedRecommendations.length})</summary>
             <ul className="plain-list">
               {acceptedRecommendations.map((item) => (
                 <li key={item.id} className="small">
@@ -2037,7 +2032,7 @@ export function ConversationWorkflow({
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
         )}
         {!detail && draft.recording_id && detailLoading && (
           <p className="muted small" role="status">

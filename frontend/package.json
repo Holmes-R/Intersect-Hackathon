@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node tests/field.test.mjs",
+    "test": "node tests/field.test.mjs && node tests/conversation-display.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

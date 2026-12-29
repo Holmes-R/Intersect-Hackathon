@@ -6197,3 +6197,91 @@ h4 {
   .page-brief .form-fieldset { min-width: 0; }
   .page-brief .input, .page-my-day input { font-size: 1rem; }
 }
+
+/* Compact review disclosures keep long AI output and evidence out of the main flow. */
+.review-disclosure > summary {
+  min-height: 44px;
+  font-size: 0.88rem;
+  gap: 8px;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.review-disclosure > summary::after {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.review-disclosure > summary:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 3px;
+}
+.disclosure-count {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+.review-item > summary {
+  flex-wrap: wrap;
+}
+.review-item[open] > :not(summary) {
+  margin-top: 8px;
+}
+.conversation-detail-head > div {
+  min-width: 0;
+}
+.conversation-detail-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.conversation-detail-head p {
+  margin: 3px 0 0;
+}
+.conversation-detail-head .btn {
+  min-height: 44px;
+}
+
+/* Independent full-width buttons for saved conversation content. */
+.conversation-toggle-section {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.conversation-toggle-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 0;
+  color: var(--navy);
+  background: var(--soft);
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+.conversation-toggle-button svg {
+  flex-shrink: 0;
+}
+.conversation-toggle-button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.conversation-toggle-button:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -3px;
+}
+.conversation-toggle-content {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.conversation-toggle-content[hidden] {
+  display: none;
+}

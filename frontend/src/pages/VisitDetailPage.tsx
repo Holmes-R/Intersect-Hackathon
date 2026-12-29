@@ -216,7 +216,7 @@ export function VisitDetailPage() {
           <ConversationDetailCard
             detail={summary.conversation}
             viewer="bdm"
-            heading="Conversation recording & AI context (supporting only)"
+            heading="Conversation details"
           />
         ) : (
           <p className="muted small">

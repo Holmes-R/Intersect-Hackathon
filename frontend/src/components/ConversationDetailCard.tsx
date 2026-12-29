@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ApiError, api } from "../api";
+import { Help } from "../help/Help";
 import type {
   ConversationFieldSuggestionItem,
   ConversationRecordingDetailResponse,
 } from "../types";
 import { formatShortDate, formatTimestamp } from "../utils";
-import { AlertIcon } from "./Icons";
+import { AlertIcon, ChevronRightIcon } from "./Icons";
 import { InlineNotice, Pill } from "./States";
 
 function recordingStatusLabel(status: string): string {
@@ -27,23 +28,46 @@ function suggestionValue(item: ConversationFieldSuggestionItem): string {
 export function ConversationDetailCard({
   detail,
   viewer = "bdm",
-  heading = "Conversation recording & AI context",
-  defaultOpen = true,
+  heading = "Conversation details",
 }: {
   detail: ConversationRecordingDetailResponse;
   viewer?: "bdm" | "manager";
   heading?: string;
-  defaultOpen?: boolean;
 }) {
   const { recording, consent, transcript, analysis } = detail;
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [open, setOpen] = useState(defaultOpen);
+  const sectionId = useId();
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const audioOpen = expanded.has("recording");
+
+  function section(key: string, label: string, content: ReactNode) {
+    const open = expanded.has(key);
+    const panelId = `${sectionId}-${key}`;
+    return (
+      <div className="conversation-toggle-section">
+        <button type="button" className="conversation-toggle-button"
+          aria-expanded={open} aria-controls={panelId}
+          onClick={() => setExpanded(current => {
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          })}>
+          <span>{label}</span>
+          <ChevronRightIcon width={16} height={16} aria-hidden="true" />
+        </button>
+        <div id={panelId} hidden={!open} className="conversation-toggle-content">
+          {content}
+        </div>
+      </div>
+    );
+  }
 
   useEffect(() => {
-    if (!open || !recording.audio_available) {
+    if (!audioOpen || !recording.audio_available) {
       setAudioUrl(null);
       return;
     }
@@ -75,7 +99,7 @@ export function ConversationDetailCard({
       controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [open, recording.audio_available, recording.audio_endpoint, reloadKey, viewer]);
+  }, [audioOpen, recording.audio_available, recording.audio_endpoint, reloadKey, viewer]);
 
   const acceptedSuggestions = analysis?.suggestions.filter((item) => item.status === "accepted") ?? [];
   const pendingSuggestions = analysis?.suggestions.filter((item) => item.status === "pending") ?? [];
@@ -91,48 +115,25 @@ export function ConversationDetailCard({
     <article className="card conversation-detail-card">
       <div className="conversation-detail-head">
         <div>
-          <span className="basis-label">Demo conversation data · supporting context, not proof</span>
-          <h3>{heading}</h3>
+          <h3>{heading} <Help topic="conversation-ai.saved-context" label="saved conversation" /></h3>
           <p className="muted small">
-            Recording <span className="mono">{recording.recording_ref}</span> · consent{" "}
-            <span className="mono">{consent.consent_ref}</span> ({consent.consent_method}, recorded{" "}
-            {formatTimestamp(consent.consented_at_client)})
+            Demo data · not proof of visit
+            {transcript?.is_mock ? " · Mock transcript" : ""}
+            {analysis?.stale ? " · Analysis out of date" : ""}
           </p>
-        </div>
-        <div className="chip-row">
-          <Pill tone={recording.audio_available ? "good" : "neutral"}>
-            {recordingStatusLabel(recording.status)}
-          </Pill>
-          {transcript && (
-            <Pill tone={transcript.is_mock ? "warn" : "info"}>
-              {transcript.is_mock ? "Demo / mock transcription" : transcript.provider_label}
-            </Pill>
-          )}
-          {analysis && (
-            <Pill tone={analysis.is_mock ? "warn" : "info"}>
-              {analysis.is_mock ? "Rule-based demo AI" : analysis.provider_label}
-            </Pill>
-          )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            onClick={() => setOpen((value) => !value)}
-            aria-expanded={open}
-          >
-            {open ? "Hide details" : "Show details"}
-          </button>
+          <p className="muted small">
+            {recording.audio_available ? `${Math.round(recording.duration_seconds)}s audio` : "Audio unavailable"}
+            {analysis ? ` · ${analysis.insights.length} insight${analysis.insights.length === 1 ? "" : "s"} · ${acceptedRecommendations.length} accepted follow-up${acceptedRecommendations.length === 1 ? "" : "s"}` : ""}
+          </p>
         </div>
       </div>
 
-      <InlineNotice tone="warn">
-        <strong>AI support only.</strong> This recording, transcript and AI analysis are supporting context.
-        They are not definitive proof of attendance, a sale, a payment or authenticity, and AI suggestions
-        remain separate from BDM-confirmed visit fields and follow-ups.
-      </InlineNotice>
-
-      {open && (
-        <>
+      {section("recording", "Recording & consent", <>
           <dl className="conversation-meta-grid">
+            <div>
+              <dt>Recording / consent</dt>
+              <dd>{recording.recording_ref} · {consent.consent_ref}</dd>
+            </div>
             <div>
               <dt>Captured on device</dt>
               <dd>{formatTimestamp(recording.captured_at_client)}</dd>
@@ -204,10 +205,11 @@ export function ConversationDetailCard({
             <p className="muted small">{recording.limitation}</p>
           </div>
 
-          {transcript ? (
-            <div className="conversation-transcript-view">
+      </>)}
+
+      {transcript ? <>
+        {section("transcript", "Transcript", <>
               <div className="workflow-subcard-head">
-                <strong>Transcript &amp; English translation</strong>
                 <div className="chip-row">
                   <Pill tone="neutral">{transcript.language_label}</Pill>
                   {transcript.is_mock && <Pill tone="warn">Demo / mock provider</Pill>}
@@ -224,22 +226,22 @@ export function ConversationDetailCard({
                 </span>
                 <p className="small">{transcript.transcript}</p>
               </div>
+              <p className="muted small">
+                Transcription provider: {transcript.provider_label}
+              </p>
+        </>)}
+        {section("translation", "English translation", <>
               <div className="conversation-quote-block">
                 <span className="muted small">
                   English translation{transcript.translation_edited ? " (BDM-reviewed)" : " (AI-generated)"}
                 </span>
                 <p className="small">{transcript.translation || <span className="muted">Not provided</span>}</p>
               </div>
-              <p className="muted small">
-                Transcription provider: {transcript.provider_label}
-              </p>
-            </div>
-          ) : (
-            <p className="muted small">No transcript is attached to this recording.</p>
-          )}
+        </>)}
+      </> : <p className="muted small">No transcript attached.</p>}
 
-          {analysis ? (
-            <div className="conversation-analysis-view">
+      {analysis ? <>
+        {section("analysis", "AI conversation analysis", <>
               <div className="workflow-subcard-head">
                 <strong>AI conversation analysis</strong>
                 <div className="chip-row">
@@ -249,7 +251,7 @@ export function ConversationDetailCard({
                 </div>
               </div>
               <p className="muted small">
-                {analysis.provider_label}. {analysis.limitation}
+                {analysis.provider_label}{analysis.limitation && analysis.limitation !== analysis.provider_label ? `. ${analysis.limitation}` : ""}
               </p>
               {analysis.stale && (
                 <InlineNotice tone="warn">
@@ -257,14 +259,13 @@ export function ConversationDetailCard({
                   may be outdated.
                 </InlineNotice>
               )}
-              <div className="ai-summary-box">
-                <span className="workflow-tag">AI summary — suggestion only, not BDM-confirmed</span>
-                <p className="small">{analysis.summary}</p>
-              </div>
-
-              {analysis.insights.length > 0 && (
+        </>)}
+        {section("summary", "AI summary", <div className="ai-summary-box">
+          <p className="small">{analysis.summary}</p>
+        </div>)}
+        {section("insights", `AI-extracted insights (${analysis.insights.length})`, <>
+              {analysis.insights.length === 0 ? <p className="muted small">No insights extracted.</p> : (
                 <>
-                  <h4 className="workflow-subhead">AI-extracted insights (each cites a transcript excerpt)</h4>
                   <ul className="insight-list">
                     {analysis.insights.map((insight) => (
                       <li key={insight.id} className="insight-item">
@@ -282,12 +283,9 @@ export function ConversationDetailCard({
                   </ul>
                 </>
               )}
-
-              <h4 className="workflow-subhead">BDM-reviewed field suggestions</h4>
-              <p className="muted small">
-                Accepted values are BDM-confirmed visit fields. Pending and rejected AI suggestions are shown
-                separately and are never treated as confirmed data.
-              </p>
+        </>)}
+        {section("fields", `BDM-reviewed field suggestions (${analysis.suggestions.length})`, <>
+              {analysis.suggestions.length === 0 && <p className="muted small">No field suggestions.</p>}
               {acceptedSuggestions.length > 0 && (
                 <div className="ai-applied-list">
                   <strong className="small">Accepted by BDM</strong>
@@ -329,7 +327,9 @@ export function ConversationDetailCard({
                 </div>
               )}
 
-              <h4 className="workflow-subhead">Follow-up recommendations</h4>
+        </>)}
+        {section("followups", `Follow-up recommendations (${analysis.follow_up_recommendations.length})`, <>
+              {analysis.follow_up_recommendations.length === 0 && <p className="muted small">No follow-up recommendations.</p>}
               {acceptedRecommendations.length > 0 && (
                 <div className="ai-applied-list">
                   <strong className="small">Accepted — persistent follow-ups</strong>
@@ -372,22 +372,15 @@ export function ConversationDetailCard({
                   </ul>
                 </div>
               )}
-            </div>
-          ) : (
-            <p className="muted small">No AI analysis is attached to this recording.</p>
-          )}
+        </>)}
+      </> : <p className="muted small">No AI analysis attached.</p>}
 
-          {detail.limitations.length > 0 && (
-            <div className="workflow-limitations">
-              <strong className="small">AI &amp; recording limitations</strong>
-              <ul>
-                {detail.limitations.map((line, index) => (
-                  <li key={index}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </>
+      {detail.limitations.length > 0 && section("limitations", "Evidence & recording limitations",
+        <div className="workflow-limitations">
+          <ul>
+            {detail.limitations.map((line, index) => <li key={index}>{line}</li>)}
+          </ul>
+        </div>
       )}
     </article>
   );

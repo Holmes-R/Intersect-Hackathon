@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 from ..db import connect
 
 router = APIRouter(prefix="/api/v1/docs", tags=["Help Center"])
-VERSION = {"version": "1.0", "updated": "2026-12-29"}
+VERSION = {"version": "1.1", "updated": "2026-12-29"}
 Language = Literal["en", "ta"]
 
 

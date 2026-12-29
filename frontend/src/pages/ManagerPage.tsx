@@ -967,7 +967,7 @@ function ManagerConversationPanel({
                     <ConversationDetailCard
                       detail={detail}
                       viewer="manager"
-                      heading="Conversation recording, transcript & AI analysis (authorised manager demo view)"
+                      heading="Conversation details"
                     />
                   </div>
                 )}

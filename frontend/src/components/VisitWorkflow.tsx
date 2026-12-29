@@ -1348,7 +1348,7 @@ export function VisitWorkflow({
             <ConversationDetailCard
               detail={summary.conversation}
               viewer="bdm"
-              heading="Conversation recording & AI context (supporting only)"
+              heading="Conversation details"
             />
           )}
 
@@ -1357,14 +1357,12 @@ export function VisitWorkflow({
           )}
           {summary.photos.length === 0 && (
             <p className="muted small">
-              No camera photo was attached to this visit.{" "}
-              {summary.missing_photo_reason
-                ? `Recorded reason: ${summary.missing_photo_reason}`
-                : "The visit can still be recorded; absence is shown separately."}
+              No photo attached.
             </p>
           )}
 
-          <h3 className="workflow-subhead">Captured evidence &amp; limitations</h3>
+          <details className="inline-details review-disclosure">
+            <summary>Visit evidence ({summary.evidence.length})</summary>
           <ul className="evidence-list">
             {summary.evidence.map((item, index) => (
               <li key={`${item.signal}-${index}`} className="evidence-item">
@@ -1387,6 +1385,7 @@ export function VisitWorkflow({
               ))}
             </ul>
           </div>
+          </details>
           <div className="button-row">
             <button type="button" className="btn btn-primary" onClick={startAnotherVisit}>
               Start another visit
@@ -1659,7 +1658,7 @@ export function VisitWorkflow({
             }}>
               <summary>Photo evidence · {draft.photos.length ? draft.photos.length + " attached" : "Optional"}</summary>
             <div className="workflow-subcard evidence-capture-card">
-              <p className="muted small">Photos request one location reading. <Help topic="visits.photo-evidence" label="photos" /></p>
+              <p className="muted small">Live photo · optional location <Help topic="visits.photo-evidence" label="photos" /></p>
               <div className="choice-grid" role="group" aria-label="Photo evidence category">
                 <button
                   type="button"
@@ -1697,15 +1696,14 @@ export function VisitWorkflow({
                         : "Shop evidence"}
                     </p>
                     <p className="small">
-                      Client capture time: {formatTimestamp(pendingCapture.captured_at_client)} · Server
-                      receipt time is recorded when you attach the photo.
+                      Captured: {formatTimestamp(pendingCapture.captured_at_client)}
                     </p>
                     <p className="small">
-                      Single location reading during capture:{" "}
+                      Location:{" "}
                       {pendingCapture.location.status === "captured"
                         ? `${pendingCapture.location.latitude?.toFixed(5)}, ${pendingCapture.location.longitude?.toFixed(5)} (±${pendingCapture.location.accuracy_m?.toFixed(0)} m) at ${formatTimestamp(pendingCapture.location.captured_at ?? "")}`
                         : pendingCapture.location.status.replaceAll("_", " ")}
-                      . Location is never required to save.
+                      .
                     </p>
                     {pendingCapture.upload_error && (
                       <p className="form-error" role="alert">
@@ -1742,10 +1740,7 @@ export function VisitWorkflow({
                         Discard photo
                       </button>
                     </div>
-                    <p className="muted small">
-                      Retake discards this preview and restarts the live camera. The single location reading
-                      was taken only for this captured frame; nothing tracks location continuously.
-                    </p>
+
                   </div>
                 </div>
               ) : (
@@ -1758,7 +1753,7 @@ export function VisitWorkflow({
                     aria-label="Live camera preview for photo evidence"
                   />
                   <div className="camera-facing-row">
-                    <span className="muted small">Camera (front/rear where supported):</span>
+                    <span className="muted small">Camera:</span>
                     <div className="chip-row">
                       <button
                         type="button"
@@ -1810,9 +1805,7 @@ export function VisitWorkflow({
                     </div>
                   )}
                   <p className="muted small">
-                    Live camera requires browser camera permission over HTTPS or localhost. Capturing
-                    reads one optional location fix for that frame only. If the camera is unavailable or
-                    denied, continue without a photo and record a reason below.
+                    Allow camera access, or continue without a photo.
                   </p>
                 </div>
               )}
@@ -1837,14 +1830,11 @@ export function VisitWorkflow({
                   className="input textarea"
                   rows={2}
                   maxLength={300}
-                  placeholder="e.g. Camera permission denied; shop closed; device camera unavailable"
+                  placeholder="e.g. Camera unavailable"
                   value={draft.missing_photo_reason}
                   onChange={(event) => updateDraft({ missing_photo_reason: event.target.value })}
                 />
-                <span className="muted small">
-                  Visits can be recorded without a photo. The absence and reason are stored separately and
-                  are not proof that no visit happened.
-                </span>
+
               </div>
             </div>
 
