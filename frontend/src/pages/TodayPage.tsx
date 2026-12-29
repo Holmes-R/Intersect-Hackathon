@@ -1,5 +1,7 @@
+import { TaskNav } from "../components/TaskNav";
+import { CachedNotice, useRefreshOnSync, SavePlan } from "../components/OfflineStatus";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type {
   BdmSummary,
   BootstrapResponse,
@@ -196,7 +198,10 @@ export function TodayPage({
   const [data, setData] = useState<MyDayResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const { hash } = useLocation();
+  const view = ["day-due", "day-add", "day-suggestions"].includes(hash.slice(1)) ? hash.slice(1) : "day-plan";
   const [reloadKey, setReloadKey] = useState(0);
+  useRefreshOnSync(setReloadKey);
 
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -347,71 +352,10 @@ export function TodayPage({
 
   return (
     <div className="page page-my-day">
+      {data && <CachedNotice data={data} />}
       <section className="hero-card myday-hero" aria-labelledby="myday-title">
-        <div className="hero-topline">
-          <span className="eyebrow">Your visits · demo</span>
-          <span className="hero-date">{formatShortDate(businessDate)}</span>
-        </div>
         <h1 id="myday-title">My Day</h1>
-        <p>
-          <strong>{bdm.name}</strong> · {territory} territory · {bdm.bdm_code}
-        </p>
-
-        <details className="basis-details">
-          <summary>Planning date &amp; billing period</summary>
-          <div className="basis-grid" aria-label="Dates and reporting period">
-            <div className="basis-item">
-              <span className="basis-label">Demo business date (planning clock)</span>
-              <strong>{formatShortDate(data?.business_date ?? bootstrap.business_date)}</strong>
-              <span className="basis-note">Used for plan date, new visits and follow-up due dates.</span>
-            </div>
-            <div className="basis-item">
-              <span className="basis-label">Billing insights reporting period</span>
-              <strong>
-                {data
-                  ? data.reporting_period_label
-                  : loading
-                    ? "Loading reporting period…"
-                    : bootstrap.latest_reporting_month
-                      ? `Latest month ${formatMonth(bootstrap.latest_reporting_month)}`
-                      : "No reporting period"}
-              </strong>
-              <span className="basis-note">
-                Latest dataset reporting month:{" "}
-                {formatMonth(data?.latest_reporting_month ?? bootstrap.latest_reporting_month)}.
-              </span>
-            </div>
-          </div>
-          {data && <p>{data.business_date_notice}</p>}
-        </details>
-
-        <div className="stat-strip" aria-label="My Day summary">
-          <div>
-            <span className="stat-value">
-              {loading && !data ? "…" : formatCount(data?.counts.planned_count ?? 0)}
-            </span>
-            <span className="stat-label">in today&apos;s plan</span>
-          </div>
-          <div>
-            <span className="stat-value">
-              {loading && !data ? "…" : formatCount(data?.counts.suggestion_count ?? 0)}
-            </span>
-            <span className="stat-label">suggested outlets</span>
-          </div>
-          <div>
-            <span className="stat-value">
-              {loading && !data ? "…" : formatCount(data?.counts.follow_up_suggestion_count ?? 0)}
-            </span>
-            <span className="stat-label">with follow-up due</span>
-          </div>
-          <div>
-            <span className="stat-value">
-              {loading && !data ? "…" : formatCount(data?.counts.dismissed_count ?? 0)}
-            </span>
-            <span className="stat-label">dismissed by you</span>
-          </div>
-        </div>
-
+        <p>{bdm.name} · {territory} · {formatShortDate(businessDate)}</p>
       </section>
 
       {error ? (
@@ -435,15 +379,16 @@ export function TodayPage({
 
       {!error && data && (
         <>
-          <nav className="section-shortcuts" aria-label="My Day sections">
-            <a className="btn btn-secondary btn-small" href="#day-plan">Today’s plan</a>
-            <a className="btn btn-secondary btn-small" href="#day-suggestions">Suggestions</a>
-            <a className="btn btn-primary btn-small" href="#day-add">Find an outlet</a>
-            <a className="btn btn-secondary btn-small" href="#day-due">Due follow-ups</a>
-          </nav>
+          <TaskNav label="My Day sections" active={view} items={[
+            ["day-plan", "Plan", data.plan.length],
+            ["day-due", "Due", data.due_follow_ups.length],
+            ["day-suggestions", "Suggested"],
+            ["day-add", "Find outlet"],
+          ]} />
+          {view === "day-due" && (
           <section id="day-due" className="section" aria-labelledby="due-actions-heading">
             <SectionHeading
-              title="Follow-up actions due"
+              title="Due follow-ups"
               count={data.due_follow_ups.length}
               action={
                 <Link to="/follow-ups" className="text-link small">
@@ -472,19 +417,21 @@ export function TodayPage({
             )}
           </section>
 
+          )}
+          {view === "day-plan" && (
           <section id="day-plan" className="section" aria-labelledby="plan-heading">
             <SectionHeading
               title="Today’s plan"
               count={data.plan.length}
-              action={<span className="muted small">Saved per BDM · {data.business_date}</span>}
             />
             <p id="plan-heading" className="muted small section-intro">
-              Open an outlet to start a visit. Use the arrows to reorder your stops.
+              Tap an outlet for its brief.
             </p>
 
+            {data.plan.length > 0 && <SavePlan key={data.plan.map(item => item.outlet.outlet_code).join()} data={data} />}
             {data.plan.length === 0 ? (
               <EmptyState title="Today’s plan is empty">
-                Choose a suggestion or use Find an outlet to add your first stop.
+                <Link className="text-link" to="#day-suggestions">Browse suggestions</Link> or <Link className="text-link" to="#day-add">find an outlet</Link>.
               </EmptyState>
             ) : (
               <div className="card-list">
@@ -543,31 +490,11 @@ export function TodayPage({
                         )}
                       </div>
 
-                      <PickerFacts outlet={item.outlet} />
-
-                      {item.reasons.length === 0 ? (
-                        <p className="muted small quiet-row">
-                          Manually added to your plan.
-                        </p>
-                      ) : (
-                        <>
-                          <div className="plan-reason-chips">
-                            {item.reasons.map((reason) => (
-                              <Pill
-                                key={reason.rule_code}
-                                tone={reason.category === "reactivation" ? "accent" : "warn"}
-                              >
-                                {reason.rule_label} · {reason.points} pts
-                              </Pill>
-                            ))}
-                          </div>
-                          <details className="inline-details">
-                            <summary>Why this outlet is on the plan</summary>
-                            <SuggestionReasonList reasons={item.reasons} />
-                          </details>
-                        </>
-                      )}
-
+                      <details className="inline-details">
+                        <summary>Sales &amp; visit details</summary>
+                        <PickerFacts outlet={item.outlet} />
+                        {item.reasons.length > 0 && <SuggestionReasonList reasons={item.reasons} />}
+                      </details>
                       <div className="plan-actions">
                         <button
                           type="button"
@@ -576,7 +503,7 @@ export function TodayPage({
                           disabled={index === 0 || pending !== null}
                           aria-label={`Move ${item.outlet.display_name} up`}
                         >
-                          ↑ Move up
+                          ↑ Up
                         </button>
                         <button
                           type="button"
@@ -585,10 +512,10 @@ export function TodayPage({
                           disabled={index === data.plan.length - 1 || pending !== null}
                           aria-label={`Move ${item.outlet.display_name} down`}
                         >
-                          ↓ Move down
+                          ↓ Down
                         </button>
-                        <Link to={`/outlets/${code}`} className="btn btn-secondary btn-small">
-                          View outlet
+                        <Link to={`/outlets/${code}#visit-workflow`} className="btn btn-primary btn-small">
+                          Record visit
                         </Link>
                         <button
                           type="button"
@@ -609,6 +536,8 @@ export function TodayPage({
             )}
           </section>
 
+          )}
+          {view === "day-suggestions" && <>
           <section id="day-suggestions" className="section" aria-labelledby="suggestions-heading">
             <SectionHeading title="Suggested outlets" count={data.counts.suggestion_count} />
             <p id="suggestions-heading" className="muted small section-intro">
@@ -617,8 +546,7 @@ export function TodayPage({
 
             {data.suggestions.length === 0 ? (
               <EmptyState title="No outlets triggered the current rules">
-                All rule-flagged outlets are already in today’s plan or dismissed. You can add any
-                accessible outlet manually below, or adjust the rule settings at the bottom of this page.
+                <Link className="text-link" to="#day-add">Find an outlet</Link> or adjust your rules.
               </EmptyState>
             ) : (
               <>
@@ -752,7 +680,6 @@ export function TodayPage({
                               )}
                             </div>
 
-                            <PickerFacts outlet={item.outlet} />
 
                             <div className="plan-reason-chips">
                               {item.reasons.map((reason) => (
@@ -761,6 +688,7 @@ export function TodayPage({
                             </div>
                             <details className="inline-details">
                               <summary>Why this outlet?</summary>
+                              <PickerFacts outlet={item.outlet} />
                               <SuggestionReasonList reasons={item.reasons} />
                             </details>
 
@@ -813,113 +741,6 @@ export function TodayPage({
                 )}
               </>
             )}
-          </section>
-
-          <section id="day-add" className="section" aria-labelledby="manual-add-heading">
-            <SectionHeading title="Add another outlet" />
-            <div className="card manual-add-card">
-              <p id="manual-add-heading" className="muted small card-intro">
-                Search {formatCount(data.counts.accessible_outlets)} available outlets and add a stop.
-              </p>
-              <div className="search-box">
-                <SearchIcon width={18} height={18} />
-                <input
-                  type="search"
-                  aria-label="Search accessible outlets to add"
-                  placeholder="Search name, code, town, owner or type"
-                  value={manualQuery}
-                  onChange={(event) => setManualQuery(event.target.value)}
-                  maxLength={100}
-                />
-                {manualQuery && (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Clear outlet search"
-                    onClick={() => setManualQuery("")}
-                  >
-                    <CloseIcon width={16} height={16} />
-                  </button>
-                )}
-              </div>
-
-              {!manualQuery.trim() ? (
-                <p className="muted small manual-hint">
-                  Start typing to search {formatCount(data.available_outlets.length - data.plan.length)}{" "}
-                  accessible outlet
-                  {data.available_outlets.length - data.plan.length === 1 ? "" : "s"} not currently in
-                  today’s plan.
-                </p>
-              ) : manualMatches.length === 0 ? (
-                <p className="muted small manual-hint">
-                  No accessible outlet matches “{manualQuery.trim()}”.
-                </p>
-              ) : (
-                <>
-                  <div className="manual-list">
-                    {manualMatches.slice(0, MANUAL_RESULT_LIMIT).map((outlet) => {
-                      const code = outlet.outlet_code;
-                      const inPlan = plannedCodes.has(code);
-                      const addKey = `manual-add:${code}`;
-                      return (
-                        <div className="manual-row" key={code}>
-                          <div className="manual-row-main">
-                            <div className="outlet-meta-row">
-                              <span className="mono outlet-code">{code}</span>
-                              <Pill tone={outlet.town ? "neutral" : "warn"}>
-                                {outlet.town ?? `Unmatched town · ${outlet.town_raw || "blank"}`}
-                              </Pill>
-                              {outlet.status ? (
-                                <Pill tone={statusTone(outlet.status)}>{outlet.status}</Pill>
-                              ) : (
-                                <Pill tone="neutral">Status unknown</Pill>
-                              )}
-                              {outlet.scope_basis !== "territory" && (
-                                <Pill tone="accent">{scopeBasisShort(outlet.scope_basis)}</Pill>
-                              )}
-                            </div>
-                            <strong className="manual-name">{outlet.display_name}</strong>
-                            <p className="muted small">
-                              {outlet.outlet_type} · Owner: {outlet.owner_name || "not recorded"} ·{" "}
-                              {outlet.recorded_billing.has_recorded_billing
-                                ? `Recorded billing ${formatInr(
-                                    outlet.recorded_billing.total_value,
-                                  )} (${formatCount(outlet.recorded_billing.total_units)} units)`
-                                : "No recorded billing"}
-                            </p>
-                          </div>
-                          <div className="manual-row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-small"
-                              disabled={inPlan || pending !== null}
-                              onClick={() =>
-                                void runMutation(addKey, () => api.addToMyDayPlan(code))
-                              }
-                            >
-                              {inPlan
-                                ? "In plan"
-                                : pending === addKey
-                                  ? "Adding…"
-                                  : "Add to plan"}
-                            </button>
-                            <Link to={`/outlets/${code}`} className="btn btn-secondary btn-small">
-                              Brief
-                            </Link>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="muted small manual-hint">
-                    Showing {formatCount(Math.min(MANUAL_RESULT_LIMIT, manualMatches.length))} of{" "}
-                    {formatCount(manualMatches.length)} match
-                    {manualMatches.length === 1 ? "" : "es"}
-                    {manualMatches.length > MANUAL_RESULT_LIMIT ? " — refine the search to narrow it." : "."}
-                  </p>
-                </>
-              )}
-            </div>
           </section>
 
           {data.dismissed_suggestions.length > 0 && (
@@ -1098,6 +919,109 @@ export function TodayPage({
               </div>
             </details>
           </section>
+          </>}
+          {view === "day-add" && (
+          <section id="day-add" className="section" aria-labelledby="manual-add-heading">
+            <SectionHeading title="Find an outlet" />
+            <div className="card manual-add-card">
+              <p id="manual-add-heading" className="muted small card-intro">
+                Search {formatCount(data.counts.accessible_outlets)} available outlets and add a stop.
+              </p>
+              <div className="search-box">
+                <SearchIcon width={18} height={18} />
+                <input
+                  type="search"
+                  aria-label="Search accessible outlets to add"
+                  placeholder="Search name, code, town, owner or type"
+                  value={manualQuery}
+                  onChange={(event) => setManualQuery(event.target.value)}
+                  maxLength={100}
+                />
+                {manualQuery && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Clear outlet search"
+                    onClick={() => setManualQuery("")}
+                  >
+                    <CloseIcon width={16} height={16} />
+                  </button>
+                )}
+              </div>
+
+              {!manualQuery.trim() ? null : manualMatches.length === 0 ? (
+                <p className="muted small manual-hint">
+                  No accessible outlet matches “{manualQuery.trim()}”.
+                </p>
+              ) : (
+                <>
+                  <div className="manual-list">
+                    {manualMatches.slice(0, MANUAL_RESULT_LIMIT).map((outlet) => {
+                      const code = outlet.outlet_code;
+                      const inPlan = plannedCodes.has(code);
+                      const addKey = `manual-add:${code}`;
+                      return (
+                        <div className="manual-row" key={code}>
+                          <div className="manual-row-main">
+                            <div className="outlet-meta-row">
+                              <span className="mono outlet-code">{code}</span>
+                              <Pill tone={outlet.town ? "neutral" : "warn"}>
+                                {outlet.town ?? `Unmatched town · ${outlet.town_raw || "blank"}`}
+                              </Pill>
+                              {outlet.status ? (
+                                <Pill tone={statusTone(outlet.status)}>{outlet.status}</Pill>
+                              ) : (
+                                <Pill tone="neutral">Status unknown</Pill>
+                              )}
+                              {outlet.scope_basis !== "territory" && (
+                                <Pill tone="accent">{scopeBasisShort(outlet.scope_basis)}</Pill>
+                              )}
+                            </div>
+                            <strong className="manual-name">{outlet.display_name}</strong>
+                            <p className="muted small">
+                              {outlet.outlet_type} · Owner: {outlet.owner_name || "not recorded"} ·{" "}
+                              {outlet.recorded_billing.has_recorded_billing
+                                ? `Recorded billing ${formatInr(
+                                    outlet.recorded_billing.total_value,
+                                  )} (${formatCount(outlet.recorded_billing.total_units)} units)`
+                                : "No recorded billing"}
+                            </p>
+                          </div>
+                          <div className="manual-row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-small"
+                              disabled={inPlan || pending !== null}
+                              onClick={() =>
+                                void runMutation(addKey, () => api.addToMyDayPlan(code))
+                              }
+                            >
+                              {inPlan
+                                ? "In plan"
+                                : pending === addKey
+                                  ? "Adding…"
+                                  : "Add to plan"}
+                            </button>
+                            <Link to={`/outlets/${code}`} className="btn btn-secondary btn-small">
+                              Brief
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="muted small manual-hint">
+                    Showing {formatCount(Math.min(MANUAL_RESULT_LIMIT, manualMatches.length))} of{" "}
+                    {formatCount(manualMatches.length)} match
+                    {manualMatches.length === 1 ? "" : "es"}
+                    {manualMatches.length > MANUAL_RESULT_LIMIT ? " — refine the search to narrow it." : "."}
+                  </p>
+                </>
+              )}
+            </div>
+          </section>
+
+          )}
         </>
       )}
     </div>

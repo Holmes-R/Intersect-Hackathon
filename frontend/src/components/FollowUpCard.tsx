@@ -103,7 +103,6 @@ export function FollowUpCard({
     <article className={`card followup-card ${isOpen ? "" : "followup-done"}`}>
       <div className="followup-head">
         <div>
-          <span className="mono small muted">{item.commitment_ref}</span>
           <h3>{item.description}</h3>
         </div>
         <span className={`pill pill-${dueTone(item)}`}>
@@ -111,20 +110,15 @@ export function FollowUpCard({
         </span>
       </div>
 
-      <p className="followup-meta">
-        {showOutletLink ? (
-          <Link to={`/outlets/${item.outlet_code}`} className="text-link">
-            {item.outlet_display_name}
-          </Link>
-        ) : (
-          <span>{item.outlet_display_name}</span>
-        )}
-        <span className="muted"> · {item.outlet_code}</span>
-      </p>
+      {showOutletLink && (
+        <Link to={`/outlets/${item.outlet_code}#outlet-followups`} className="text-link">
+          {item.outlet_display_name}
+        </Link>
+      )}
       <p className="muted small">
         Due {formatShortDate(item.due_date)}
-        {item.responsible_person ? ` · Responsible: ${item.responsible_person}` : ""}
-        {item.source_visit_ref ? " · Originating visit:" : ""}{" "}
+        {item.responsible_person ? ` · ${item.responsible_person}` : ""}
+        {item.source_visit_ref ? " · Visit" : ""}{" "}
         {item.source_visit_ref &&
           (item.source_visit_id ? (
             <Link to={`/visits/${item.source_visit_id}`} className="text-link">
@@ -141,9 +135,6 @@ export function FollowUpCard({
           {formatTimestamp(item.rescheduled_at)}, system clock)
         </p>
       )}
-      <p className="muted small">
-        Saved {formatTimestamp(item.created_at)} (system clock)
-      </p>
       {item.status === "done" && (
         <p className="small completed-note">
           Completed {formatTimestamp(item.completed_at)} (system clock)

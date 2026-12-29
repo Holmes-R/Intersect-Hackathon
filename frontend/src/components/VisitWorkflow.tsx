@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, api } from "../api";
+import { useOnline, usePending } from "./OfflineStatus";
+import { draftStorageKey, enqueue, reopen, synced, type Receipt } from "../outbox";
+import { ApiError, api, retryable } from "../api";
 import type {
   AcknowledgementSummaryRequest,
   BdmSummary,
@@ -19,7 +21,7 @@ import type {
   WorkflowVisitResponse,
 } from "../types";
 import { formatShortDate, formatTimestamp } from "../utils";
-import { AlertIcon, ShieldIcon } from "./Icons";
+import { AlertIcon } from "./Icons";
 import { ConversationDetailCard } from "./ConversationDetailCard";
 import { ConversationWorkflow } from "./ConversationWorkflow";
 import { EvidencePhotoCards } from "./EvidencePhotos";
@@ -111,10 +113,6 @@ function makeRequestId(): string {
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   return `wf-${random}`;
-}
-
-function draftStorageKey(bdmCode: string, outletCode: string): string {
-  return `visit-companion.workflow-draft.v1:${bdmCode}:${outletCode}`;
 }
 
 function makeInitialDraft(outletCode: string, suggestedDate: string): WorkflowDraft {
@@ -369,6 +367,8 @@ export function VisitWorkflow({
     const restored = loadDraft(storageKey, outlet.outlet_code, suggestedDate);
     return restored ?? makeInitialDraft(outlet.outlet_code, suggestedDate);
   });
+  const online = useOnline();
+  const queued = usePending(bdm.bdm_code).find(item => item.payload.outlet_code === outlet.outlet_code);
   const [touched, setTouched] = useState(restoredFromDraft);
   const [restoredNotice, setRestoredNotice] = useState(restoredFromDraft);
   const [reviewLocked, setReviewLocked] = useState(false);
@@ -976,6 +976,19 @@ export function VisitWorkflow({
     suggestedDate,
   ]);
 
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const { owner, requestId, result } = (event as CustomEvent<Receipt>).detail;
+      if (owner !== bdm.bdm_code || requestId !== draft.client_request_id) return;
+      setSavedResponse(result);
+      setTouched(false);
+      setRestoredNotice(false);
+      setSaveError(null);
+    };
+    window.addEventListener(synced, receive);
+    return () => window.removeEventListener(synced, receive);
+  }, [bdm.bdm_code, draft.client_request_id]);
+
   const confirmationReady = useMemo(() => {
     if (draft.confirmation_method === "qr") {
       return draft.qr_confirmed && Boolean(draft.confirmation_qr_payload);
@@ -986,6 +999,10 @@ export function VisitWorkflow({
     return false;
   }, [draft.confirmation_method, draft.confirmation_qr_payload, draft.manual_reason, draft.qr_confirmed]);
 
+  useEffect(() => {
+    if (draft.step !== "confirm") document.getElementById("workflow-heading")?.focus();
+  }, [draft.step]);
+
   if (!workflow) {
     return null;
   }
@@ -993,6 +1010,15 @@ export function VisitWorkflow({
   const openCommitments = data.commitments.filter((item) => item.status === "open");
   const selectedOutcome = workflow.outcomes.find((item) => item.value === draft.outcome);
   const isCompleted = draft.outcome === "conversation_completed";
+
+  const stepTitles: Record<WorkflowStep, string> = {
+    confirm: "Confirm outlet",
+    consent: "Choose how to take notes",
+    record: "Record conversation",
+    review: "Visit outcome",
+    follow_up: "Review & save",
+  };
+  const offlineManual = !online && !draft.recording_id && !draft.consent_id;
 
   function goToConsent() {
     setStepError(null);
@@ -1009,7 +1035,7 @@ export function VisitWorkflow({
       return;
     }
     stopEvidenceCamera();
-    updateDraft({ step: "consent" });
+    updateDraft(offlineManual ? { step: "review", conversation_mode: "manual" } : { step: "consent" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -1129,7 +1155,8 @@ export function VisitWorkflow({
     savingRef.current = true;
     setSaving(true);
     try {
-      const response = await api.createWorkflowVisit(payload);
+      if (!navigator.onLine) throw new ApiError(0, "Offline");
+      const response = await api.createWorkflowVisit(payload, bdm.bdm_code);
       try {
         window.localStorage.removeItem(storageKey);
       } catch {
@@ -1153,6 +1180,17 @@ export function VisitWorkflow({
       onSaved();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
+      if (retryable(error)) {
+        try {
+          enqueue(bdm.bdm_code, payload, draft);
+          setTouched(false);
+          setRestoredNotice(false);
+          window.location.hash = "visit-workflow";
+        } catch {
+          setSaveError("Could not queue this visit. Keep this tab open and retry when online.");
+        }
+        return;
+      }
       // Keep the failed submission and the same client_request_id visible for retry.
       setTouched(true);
       setSaveError(
@@ -1183,6 +1221,21 @@ export function VisitWorkflow({
     setOtpInput("");
     setOtpError(null);
     captureSessionRef.current = null;
+  }
+
+  if (queued) {
+    return (
+      <section id="visit-workflow" className="section card" role="status">
+        <h2>{queued.error ? "Visit needs review" : "Visit queued on this device"}</h2>
+        <p>{queued.error || "Keep this app open or reopen it when connected. Your visit and follow-up will sync together."}</p>
+        <p className="muted small">{outlet.display_name} · {new Date(queued.queuedAt).toLocaleString()}</p>
+        {queued.error && <button type="button" className="btn btn-secondary" onClick={() => {
+          setSaveError(queued.error ?? null);
+          reopen(queued);
+          setTouched(true);
+        }}>Review draft</button>}
+      </section>
+    );
   }
 
   if (savedResponse) {
@@ -1342,8 +1395,7 @@ export function VisitWorkflow({
             </Link>
           </div>
           <p className="muted small">
-            Saved via selected demo identity {bdm.bdm_code}. Source CSVs were not modified. No offline sync is
-            claimed.
+            Saved via selected demo identity {bdm.bdm_code}. Source CSVs were not modified.
           </p>
         </div>
       </section>
@@ -1374,13 +1426,11 @@ export function VisitWorkflow({
     <section className="section" aria-labelledby="workflow-heading" id="visit-workflow">
       <div className="card workflow-card">
         <div className="workflow-head">
-          <div>
-            <span className="workflow-kicker">Record a visit</span>
-            <h2 id="workflow-heading">Your visit</h2>
-          </div>
-          <Pill tone="accent">7 steps</Pill>
+          <h2 id="workflow-heading" tabIndex={-1}>
+            {stepTitles[draft.step]}
+          </h2>
+          {draft.step === "follow_up" && <Pill tone="accent">Final step</Pill>}
         </div>
-        <p className="muted small">Confirm the outlet, add your notes, then review and save. Recording is optional and requires consent.</p>
         <details className="inline-details">
           <summary>Demo limits &amp; draft storage</summary>
           <p className="muted small">
@@ -1388,11 +1438,13 @@ export function VisitWorkflow({
             recording is optional, requires explicit consent before the microphone starts, and uses a clearly
             labelled local demo transcription/AI provider. Live camera photos, optional location readings, AI
             outputs and simulated shopkeeper OTP acknowledgement are separate supporting signals only; none proves
-            attendance, a sale, a payment or authenticity. Drafts are kept in this browser for refresh recovery
-            only; saving requires the local demo API (not full offline support).
+            attendance, a sale, a payment or authenticity. Drafts and unsynced visits stay on this device until saved. Use a trusted device.
           </p>
         </details>
 
+        {!online && <InlineNotice tone="warn">
+          Confirm manually and enter notes. QR validation, photo uploads, audio and OTP require a connection.
+        </InlineNotice>}
         {restoredNotice && (
           <div className="workflow-restored" role="status">
             <div>
@@ -1404,31 +1456,6 @@ export function VisitWorkflow({
             </button>
           </div>
         )}
-
-        <ol className="workflow-stepper" aria-label="Visit workflow steps">
-          {(
-            [
-              ["confirm", "1", "Confirm outlet"],
-              ["consent", "2", "Obtain consent"],
-              ["record", "3", "Record conversation"],
-              ["review", "4", "Review & edit"],
-              ["follow_up", "5", "Follow-up & save"],
-            ] as [WorkflowStep, string, string][]
-          ).map(([key, number, label]) => (
-            <li
-              key={key}
-              className={`workflow-step ${draft.step === key ? "workflow-step-active" : ""} ${
-                ["confirm", "consent", "record", "review", "follow_up"].indexOf(draft.step) > Number(number) - 1
-                  ? "workflow-step-done"
-                  : ""
-              }`}
-              aria-current={draft.step === key ? "step" : undefined}
-            >
-              <span className="workflow-step-number">{number}</span>
-              <span>{label}</span>
-            </li>
-          ))}
-        </ol>
 
         {stepError && (
           <p className="form-error" role="alert">
@@ -1451,26 +1478,17 @@ export function VisitWorkflow({
 
         {draft.step === "confirm" && (
           <div className="workflow-panel">
-            <div className="workflow-identity">
-              <span className="basis-label">Confirm this outlet before starting</span>
-              <strong>{outlet.display_name || outlet.outlet_name || outlet.outlet_code}</strong>
-              <span className="mono small">{outlet.outlet_code}</span>
-              <span className="small">
-                {outlet.outlet_type} · {outlet.town ?? "Unmatched town"}
-              </span>
-              <span className="small">Owner: {outlet.owner_name || "Not recorded"}</span>
-            </div>
-
             <fieldset className="form-fieldset">
-              <legend>Outlet confirmation method</legend>
+              <legend>How did you confirm the outlet?</legend>
               <div className="choice-grid">
                 <button
                   type="button"
                   className={`choice-chip ${draft.confirmation_method === "qr" ? "choice-chip-active" : ""}`}
                   aria-pressed={draft.confirmation_method === "qr"}
+                  disabled={!online && !draft.qr_confirmed}
                   onClick={chooseQrMethod}
                 >
-                  Use outlet QR label
+                  Scan or enter QR
                 </button>
                 <button
                   type="button"
@@ -1478,7 +1496,7 @@ export function VisitWorkflow({
                   aria-pressed={draft.confirmation_method === "manual"}
                   onClick={confirmManual}
                 >
-                  Manual confirmation (QR unavailable)
+                  Manual confirmation
                 </button>
               </div>
             </fieldset>
@@ -1641,19 +1659,12 @@ export function VisitWorkflow({
               </div>
             )}
 
+            <details className="visit-option" onToggle={event => {
+              if (!event.currentTarget.open) stopEvidenceCamera();
+            }}>
+              <summary>Photo evidence · {draft.photos.length ? draft.photos.length + " attached" : "Optional"}</summary>
             <div className="workflow-subcard evidence-capture-card">
-              <div className="workflow-subcard-head">
-                <strong>Live camera photo evidence (optional)</strong>
-                <Pill tone={draft.photos.length > 0 ? "good" : "neutral"}>
-                  {draft.photos.length} attached
-                </Pill>
-              </div>
-              <p className="muted small">
-                Use the live browser camera for either category below. There is no gallery/file upload and
-                no facial or biometric recognition. Each photo gets one geolocation reading during capture
-                (if permitted), server receipt timestamps, and duplicate/proximity checks. These are
-                supporting signals and review flags only — not proof of attendance or fraud.
-              </p>
+              <p className="muted small">Each photo requests one location reading. Photos are checked for duplicates.</p>
               <div className="choice-grid" role="group" aria-label="Photo evidence category">
                 <button
                   type="button"
@@ -1759,7 +1770,7 @@ export function VisitWorkflow({
                         className={`choice-chip choice-chip-small ${facingMode === "environment" ? "choice-chip-active" : ""}`}
                         aria-pressed={facingMode === "environment"}
                         onClick={() => switchFacingMode("environment")}
-                        disabled={evidenceCameraBusy}
+                        disabled={!online || evidenceCameraBusy}
                       >
                         Rear camera
                       </button>
@@ -1768,7 +1779,7 @@ export function VisitWorkflow({
                         className={`choice-chip choice-chip-small ${facingMode === "user" ? "choice-chip-active" : ""}`}
                         aria-pressed={facingMode === "user"}
                         onClick={() => switchFacingMode("user")}
-                        disabled={evidenceCameraBusy}
+                        disabled={!online || evidenceCameraBusy}
                       >
                         Front camera
                       </button>
@@ -1779,7 +1790,7 @@ export function VisitWorkflow({
                       type="button"
                       className="btn btn-secondary btn-small"
                       onClick={() => void startEvidenceCamera()}
-                      disabled={evidenceCameraBusy}
+                      disabled={!online || evidenceCameraBusy}
                     >
                       {evidenceCameraBusy ? "Starting camera…" : "Start live camera"}
                     </button>
@@ -1789,7 +1800,7 @@ export function VisitWorkflow({
                         type="button"
                         className="btn btn-primary btn-small"
                         onClick={() => void captureLivePhoto()}
-                        disabled={evidenceCameraBusy}
+                        disabled={!online || evidenceCameraBusy}
                       >
                         {evidenceCameraBusy ? "Capturing…" : "Capture photo"}
                       </button>
@@ -1823,7 +1834,7 @@ export function VisitWorkflow({
 
               <div className="form-row">
                 <label className="form-label" htmlFor="workflow-missing-photo-reason">
-                  If no photo is attached, reason photo evidence is missing{" "}
+                  Reason for missing photo{" "}
                   <span className="muted">(optional)</span>
                 </label>
                 <textarea
@@ -1842,18 +1853,10 @@ export function VisitWorkflow({
               </div>
             </div>
 
-            <div className="workflow-subcard">
-              <div className="workflow-subcard-head">
-                <strong>Visit-level browser location fallback (optional)</strong>
-                <Pill tone="neutral">Single reading · no tracking</Pill>
-              </div>
-              <p className="muted small">
-                Each live photo already takes one location reading during capture. You may also capture
-                one optional visit-level reading for a visit without photos (for example a closed shop).
-                If permission is denied or coordinates are unavailable, the visit can continue. Location
-                is a separate supporting signal, never proof of a conversation or visit. No continuous
-                tracking is used.
-              </p>
+            </details>
+            <details className="visit-option">
+              <summary>Location · {draft.location_status === "captured" ? "Captured" : "Optional"}</summary>
+              <p className="muted small">One location reading. You can continue without sharing it.</p>
               <div className="button-row">
                 <button
                   type="button"
@@ -1863,7 +1866,7 @@ export function VisitWorkflow({
                 >
                   {draft.location_status === "captured"
                     ? "Location captured"
-                    : "Capture browser location (optional)"}
+                    : "Share location once"}
                 </button>
                 {draft.location_status !== "not_requested" && (
                   <button
@@ -1877,7 +1880,7 @@ export function VisitWorkflow({
               </div>
               <div className="form-row">
                 <label className="form-label" htmlFor="workflow-missing-location-reason">
-                  If location is missing or unavailable, reason{" "}
+                  Reason for missing location{" "}
                   <span className="muted">(optional)</span>
                 </label>
                 <textarea
@@ -1890,21 +1893,11 @@ export function VisitWorkflow({
                   onChange={(event) => updateDraft({ missing_location_reason: event.target.value })}
                 />
               </div>
-            </div>
-
-            <div className="evidence-preview">
-              <strong className="small">Evidence signals recorded so far</strong>
-              {evidencePreview.map((item, index) => (
-                <div key={index} className={`evidence-preview-row evidence-${item.tone}`}>
-                  <strong className="small">{item.label}</strong>
-                  <span className="muted small">{item.detail}</span>
-                </div>
-              ))}
-            </div>
+            </details>
 
             <div className="button-row">
               <button type="button" className="btn btn-primary" onClick={goToConsent}>
-                Next: obtain consent
+                {offlineManual ? "Continue to manual notes" : "Continue"}
               </button>
             </div>
           </div>
@@ -1912,26 +1905,7 @@ export function VisitWorkflow({
 
         {draft.step === "review" && (
           <div className="workflow-panel">
-            <div className="workflow-identity workflow-identity-compact">
-              <span className="basis-label">Outlet</span>
-              <strong>
-                {outlet.display_name} <span className="mono small">{outlet.outlet_code}</span>
-              </strong>
-              <span className="small">
-                {outlet.outlet_type} · {outlet.town ?? "Unmatched town"} · Owner:{" "}
-                {outlet.owner_name || "Not recorded"}
-              </span>
-              <span className="small">
-                Confirmed by{" "}
-                {draft.confirmation_method === "qr" ? "matched outlet QR label" : "manual reason"}:{" "}
-                {draft.confirmation_method === "qr"
-                  ? draft.confirmation_qr_payload
-                  : draft.manual_reason.trim()}
-              </span>
-            </div>
-
-            <fieldset className="form-fieldset">
-              <legend>Visit outcome</legend>
+            <fieldset className="form-fieldset" aria-label="Visit outcome">
               <div className="outcome-grid">
                 {workflow.outcomes.map((option) => (
                   <button
@@ -1942,22 +1916,14 @@ export function VisitWorkflow({
                     onClick={() => selectOutcome(option.value)}
                   >
                     <strong>{option.label}</strong>
-                    <span className="muted small">{option.description}</span>
                   </button>
                 ))}
               </div>
             </fieldset>
 
-            {draft.outcome && !isCompleted && (
-              <InlineNotice tone="info">
-                No conversation answers are required for “{selectedOutcome?.label ?? draft.outcome}”.
-                You can still add an optional note and optional follow-up.
-              </InlineNotice>
-            )}
-
             {isCompleted && (
               <>
-                <div className="template-box">
+                <details className="visit-option"><summary>Conversation guide</summary>
                   <div className="workflow-subcard-head">
                     <strong>{workflow.conversation_template_name}</strong>
                     <Pill tone="warn">Proposed template</Pill>
@@ -1975,7 +1941,7 @@ export function VisitWorkflow({
                       </li>
                     ))}
                   </ol>
-                </div>
+                </details>
 
                 <div className="form-row">
                   <label className="form-label" htmlFor="workflow-note">
@@ -2103,7 +2069,7 @@ export function VisitWorkflow({
                   updateDraft({
                     step:
                       draft.conversation_mode === "manual" || !draft.recording_id
-                        ? "consent"
+                        ? (offlineManual ? "confirm" : "consent")
                         : "record",
                   });
                 }}
@@ -2120,27 +2086,10 @@ export function VisitWorkflow({
         {draft.step === "follow_up" && (
           <div className="workflow-panel">
             <div className="workflow-identity workflow-identity-compact">
-              <span className="basis-label">Review before saving</span>
-              <strong>
-                {outlet.display_name} <span className="mono small">{outlet.outlet_code}</span>
-              </strong>
-              <span className="small">
-                {selectedOutcome?.label ?? draft.outcome} · demo business date{" "}
-                {formatShortDate(data.business_date)} · {outlet.outlet_type}
-              </span>
+              <strong>{selectedOutcome?.label ?? draft.outcome}</strong>
+              {draft.outcome_note && <span>{draft.outcome_note}</span>}
+              {!isCompleted && <span className="small">Optional follow-up. Fill all three fields or leave them blank.</span>}
             </div>
-
-            {isCompleted ? (
-              <p className="muted small">
-                Agree one concrete action, the responsible person and a follow-up date. Saving creates an
-                open follow-up commitment in the demo database.
-              </p>
-            ) : (
-              <InlineNotice tone="info">
-                Follow-up fields are optional for “{selectedOutcome?.label ?? draft.outcome}”. If you fill any
-                of them, provide action, responsible person and date together.
-              </InlineNotice>
-            )}
 
             <div className="form-row">
               <label className="form-label" htmlFor="workflow-action">
@@ -2229,7 +2178,8 @@ export function VisitWorkflow({
             )}
 
             {isCompleted ? (
-              <div className="workflow-subcard otp-card">
+              <details className="visit-option otp-card">
+                <summary>Shopkeeper OTP · {otpStale ? "Needs update" : draft.otp_label || "Optional"}</summary>
                 <div className="workflow-subcard-head">
                   <strong>Shopkeeper OTP acknowledgement (independent signal)</strong>
                   <Pill
@@ -2248,16 +2198,7 @@ export function VisitWorkflow({
                         : draft.otp_label || "Not requested"}
                   </Pill>
                 </div>
-                <p className="muted small">
-                  Optional acknowledgement after the conversation is recorded. It is tracked separately from
-                  conversation completion and evidence. This demo uses a local simulated OTP provider only:
-                  no real SMS/WhatsApp is sent and this is not a real independent owner acknowledgement.
-                  An OTP acknowledgement does not prove attendance or that a conversation occurred.
-                </p>
-                <p className="muted small">
-                  <strong>Provider:</strong> local simulated provider — no real phone number contacted.
-                </p>
-
+                <p className="muted small">Demo only. No SMS is sent. You can save without an OTP.</p>
                 {otpStale && (
                   <InlineNotice tone="warn">
                     <strong>Conversation summary changed after OTP preparation.</strong> The previous
@@ -2304,7 +2245,7 @@ export function VisitWorkflow({
                       type="button"
                       className="btn btn-secondary btn-small"
                       onClick={() => void requestOtp(false)}
-                      disabled={otpBusy}
+                      disabled={!online || otpBusy}
                     >
                       {otpBusy
                         ? "Requesting OTP…"
@@ -2321,7 +2262,7 @@ export function VisitWorkflow({
                         type="button"
                         className="btn btn-ghost btn-small"
                         onClick={() => void requestOtp(true)}
-                        disabled={otpBusy || otpResendSeconds > 0}
+                        disabled={!online || otpBusy || otpResendSeconds > 0}
                       >
                         {otpBusy
                           ? "Requesting…"
@@ -2363,7 +2304,7 @@ export function VisitWorkflow({
                           onChange={(event) =>
                             setOtpInput(event.target.value.replace(/\D/g, "").slice(0, 4))
                           }
-                          disabled={otpBusy}
+                          disabled={!online || otpBusy}
                         />
                         <span className="muted small">
                           The code is never returned to this BDM interface. It expires after 5 minutes,
@@ -2374,7 +2315,7 @@ export function VisitWorkflow({
                         type="button"
                         className="btn btn-primary btn-small"
                         onClick={() => void verifyOtpCode()}
-                        disabled={otpBusy || !/^\d{4}$/.test(otpInput)}
+                        disabled={!online || otpBusy || !/^\d{4}$/.test(otpInput)}
                       >
                         {otpBusy ? "Verifying…" : "Verify OTP"}
                       </button>
@@ -2386,27 +2327,18 @@ export function VisitWorkflow({
                     {otpError}
                   </p>
                 )}
-                <p className="muted small">
-                  Saving is never blocked by OTP: pending, expired, unavailable contact or unverified
-                  acknowledgement is stored as its own status. Unsuccessful visits do not request an OTP.
-                </p>
-              </div>
-            ) : (
-              <InlineNotice tone="info">
-                No conversation answers or shopkeeper OTP acknowledgement are requested for this outcome.
-                You can save the visit with optional notes, follow-up and missing-evidence reasons.
-              </InlineNotice>
-            )}
+              </details>
+            ) : null}
 
-            <div className="evidence-preview">
-              <strong className="small">Evidence to attach (not proof of a conversation)</strong>
+            <details className="visit-option">
+              <summary>Review evidence ({draft.photos.length} photos)</summary>
               {evidencePreview.map((item, index) => (
                 <div key={index} className={`evidence-preview-row evidence-${item.tone}`}>
                   <strong className="small">{item.label}</strong>
                   <span className="muted small">{item.detail}</span>
                 </div>
               ))}
-            </div>
+            </details>
 
             {saveError && (
               <div className="form-error workflow-save-error" role="alert">
@@ -2445,14 +2377,9 @@ export function VisitWorkflow({
                 }}
                 disabled={saving}
               >
-                {saving ? "Saving…" : "Confirm & Save Visit"}
+                {saving ? "Saving…" : online ? "Confirm & Save Visit" : "Queue visit offline"}
               </button>
             </div>
-            <p className="muted small">
-              <ShieldIcon width={14} height={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-              Saved with a stable retry key to prevent duplicate visits from double-taps or repeated
-              submissions. Cleared from this browser only after the server confirms the save.
-            </p>
           </div>
         )}
       </div>

@@ -1,10 +1,12 @@
+import { TaskNav } from "../components/TaskNav";
+import { CachedNotice, useRefreshOnSync } from "../components/OfflineStatus";
+import { salesActions } from "../sales";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import type {
   BdmSummary,
   BootstrapResponse,
-  CommitmentItem,
   OutletBriefResponse,
 } from "../types";
 import {
@@ -32,7 +34,7 @@ import {
   Pill,
   SectionHeading,
 } from "../components/States";
-import { AlertIcon, BackIcon, ShieldIcon } from "../components/Icons";
+import { AlertIcon, BackIcon } from "../components/Icons";
 
 export function OutletBriefPage({
   bootstrap,
@@ -44,11 +46,15 @@ export function OutletBriefPage({
   refreshBootstrap: () => void;
 }) {
   const { outletCode = "" } = useParams();
+  const { hash } = useLocation();
+  const view = ["visit-workflow", "outlet-followups", "outlet-billing", "outlet-history"].includes(hash.slice(1))
+    ? hash.slice(1) : "overview";
   const navigate = useNavigate();
   const [data, setData] = useState<OutletBriefResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  useRefreshOnSync(setReloadKey);
 
   const [showAllHistory, setShowAllHistory] = useState(false);
 
@@ -121,11 +127,6 @@ export function OutletBriefPage({
   const { outlet, billing } = data;
   const visibleHistory = showAllHistory ? data.historical_visits : data.historical_visits.slice(0, 5);
   const completedFollowUpsHere = data.commitments.filter((item) => item.status === "done");
-  const openNewVisitIds = new Set(data.open_commitments_from_new_visits.map((item) => item.id));
-  const otherFollowUps = [
-    ...openCommitments.filter((item) => !openNewVisitIds.has(item.id)),
-    ...completedFollowUpsHere,
-  ];
   const comparison = data.unit_comparison;
   const maxComparisonUnits = Math.max(
     comparison?.earlier_units ?? 0,
@@ -138,7 +139,7 @@ export function OutletBriefPage({
 
   return (
     <div className="page page-brief">
-      <BackLink />
+      {view !== "visit-workflow" && <BackLink />}
 
       {data && error ? (
         <InlineNotice tone="warn">
@@ -150,16 +151,14 @@ export function OutletBriefPage({
         </InlineNotice>
       ) : null}
 
+      {data && <CachedNotice data={data} />}
       <section className="hero-card brief-hero">
-        <div className="hero-topline">
-          <span className="mono hero-code">{outlet.outlet_code}</span>
-          <span className="hero-date">{formatShortDate(data.business_date)}</span>
-        </div>
+        <span className="mono hero-code">{outlet.outlet_code}</span>
         <h1>{outlet.display_name}</h1>
         <p>
           {outlet.outlet_type} · {outlet.town ?? "Unassigned town"}
         </p>
-        <div className="brief-contact-row">
+        {view === "overview" && <div className="brief-contact-row">
           <div>
             <span className="basis-label">Owner</span>
             <strong>{outlet.owner_name || "Not recorded"}</strong>
@@ -174,38 +173,12 @@ export function OutletBriefPage({
               <span>{formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}</span>
             )}
           </div>
-        </div>
-        <details className="basis-details">
-          <summary>Planning date &amp; billing period</summary>
-          <div className="basis-grid brief-basis" aria-label="Dates and reporting period">
-            <div className="basis-item">
-              <span className="basis-label">Demo business date (planning clock)</span>
-              <strong>{formatShortDate(data.business_date)}</strong>
-              <span className="basis-note">
-                New visits and follow-up due dates use this demo date, not the wall clock.
-              </span>
-            </div>
-            <div className="basis-item">
-              <span className="basis-label">Reporting period for billing insights</span>
-              <strong>{data.reporting_period_label}</strong>
-              <span className="basis-note">
-                Latest dataset reporting month: {formatMonth(data.latest_reporting_month)}
-                {data.data_as_of ? ` · data as of ${formatShortDate(data.data_as_of)}` : ""}.
-              </span>
-            </div>
-          </div>
-          {data.business_date_notice && <p>{data.business_date_notice}</p>}
-        </details>
+        </div>}
         <div className="chip-row chip-row-hero">
           {outlet.status ? (
             <Pill tone={statusTone(outlet.status)}>{outlet.status}</Pill>
           ) : (
             <Pill tone="neutral">Status unknown</Pill>
-          )}
-          {outlet.phone_status !== "valid" && (
-            <Pill tone={outlet.phone_status === "missing" ? "warn" : "neutral"}>
-              {formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}
-            </Pill>
           )}
           {outlet.possible_duplicate_of && (
             <Pill tone="warn">Possible duplicate of {outlet.possible_duplicate_of}</Pill>
@@ -219,13 +192,9 @@ export function OutletBriefPage({
         )}
       </section>
 
-      <nav className="section-shortcuts" aria-label="Outlet sections">
-        <a className="btn btn-primary btn-small" href="#visit-workflow">Record visit</a>
-        <a className="btn btn-secondary btn-small" href="#outlet-followups">Follow-ups</a>
-        <a className="btn btn-secondary btn-small" href="#outlet-billing">Billing</a>
-        <a className="btn btn-secondary btn-small" href="#outlet-history">Visit history</a>
-      </nav>
-
+      {view === "visit-workflow" ? (
+        <>
+          <Link className="back-link" to="#overview"><BackIcon width={17} height={17} /> Outlet brief</Link>
       <VisitWorkflow
         key={`${bdm.bdm_code}:${outlet.outlet_code}`}
         data={data}
@@ -236,7 +205,43 @@ export function OutletBriefPage({
         }}
       />
 
-      {data.suggestion_context && (
+        </>
+      ) : (
+        <>
+          <Link className="btn btn-primary btn-block record-link" to="#visit-workflow">Record visit</Link>
+          <TaskNav label="Outlet sections" active={view} items={[
+            ["overview", "Brief"],
+            ["outlet-followups", "Follow-ups", openCommitments.length],
+            ["outlet-billing", "Billing"],
+            ["outlet-history", "History"],
+          ]} />
+        </>
+      )}
+
+      {view === "overview" && <>
+      <section className="card sales-actions" aria-label="Sales recommendations">
+        <h2>What to discuss</h2>
+        {salesActions(data).map((action, index) => (
+          <div key={action.title}>
+            <details className="sales-prompt" open={index === 0}>
+              <summary>{action.title}</summary>
+              <p className="muted small">{action.reason}</p>
+              <p>{action.prompt}</p>
+            </details>
+          </div>
+        ))}
+        {data.conversation_context.length > 0 && (
+          <details className="inline-details">
+            <summary>More conversation context</summary>
+            <ul className="context-list">
+              {data.conversation_context.map((line, i) => <li key={i}>{line}</li>)}
+            </ul>
+          </details>
+        )}
+      </section>
+
+        {data.suggestion_context && <details className="card disclosure-card">
+          <summary>Why this outlet?</summary>
         <section className="section" aria-labelledby="why-heading">
           <SectionHeading
             title="Why this outlet is suggested"
@@ -253,12 +258,11 @@ export function OutletBriefPage({
           />
           <div className="card suggestion-context-card" id="why-heading">
             <p className="muted small card-intro">
-              {data.suggestion_context.summary} Rules are deterministic and configurable in My Day —
-              not machine learning.{" "}
+              {data.suggestion_context.summary}{" "}
               {data.suggestion_context.in_plan && "This outlet is in today’s plan. "}
               {data.suggestion_context.dismissed &&
                 "This suggestion was dismissed by the BDM, so it is hidden from My Day suggestions. "}
-              <Link to="/today" className="text-link">
+              <Link to="/today#day-suggestions" className="text-link">
                 Adjust rules in My Day
               </Link>
               .
@@ -267,117 +271,209 @@ export function OutletBriefPage({
               <SuggestionReasonList reasons={data.suggestion_context.reasons} />
             ) : (
               <p className="muted small">
-                No active suggestion rule currently flags this outlet. The facts below are still shown
-                for the visit.
+                No active rule for this outlet.
               </p>
             )}
           </div>
         </section>
-      )}
+        </details>}
+      <details className="section card disclosure-card">
+        <summary>Outlet details</summary>
+        <div className="card">
+          <dl className="detail-grid" id="master-heading">
+            <Field label="Outlet code" value={outlet.outlet_code} mono />
+            <Field
+              label="Outlet name"
+              value={
+                <>
+                  {outlet.outlet_name || <span className="muted">Blank in source; code used for display</span>}
+                  {outlet.outlet_name && outlet.name_missing && <Pill tone="warn">Missing</Pill>}
+                </>
+              }
+            />
+            <Field
+              label="Town"
+              value={
+                <>
+                  {outlet.town ?? <span className="muted">Unmatched</span>}
+                  {hasRawDiff && outlet.town_raw.trim().toLowerCase() !== (outlet.town ?? "").toLowerCase() && (
+                    <span className="muted small"> · source “{outlet.town_raw}”</span>
+                  )}
+                </>
+              }
+            />
+            <Field
+              label="Type"
+              value={
+                <>
+                  {outlet.outlet_type}
+                  {outlet.outlet_type_raw.trim().toLowerCase() !== outlet.outlet_type.toLowerCase() && (
+                    <span className="muted small"> · source “{outlet.outlet_type_raw}”</span>
+                  )}
+                </>
+              }
+            />
+            <Field label="Owner" value={outlet.owner_name || <span className="muted">Not recorded</span>} />
+            <Field
+              label="Phone"
+              value={
+                <>
+                  {formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}
+                  <span className="muted small"> · {phoneStatusLabel(outlet.phone_status)}, stored as text</span>
+                  {outlet.phone_status !== "missing" && outlet.phone_raw !== outlet.phone && (
+                    <span className="raw-line">Source value: “{outlet.phone_raw}”</span>
+                  )}
+                </>
+              }
+            />
+            <Field
+              label="Onboarded"
+              value={
+                outlet.onboarded_date ? (
+                  <>
+                    {formatShortDate(outlet.onboarded_date)}
+                    <span className="muted small"> · parsed {outlet.onboarded_format}</span>
+                  </>
+                ) : (
+                  <span className="muted">Not parseable · source “{outlet.onboarded_raw}”</span>
+                )
+              }
+            />
+            <Field
+              label="Credit terms"
+              value={
+                <>
+                  {outlet.credit_terms ?? <span className="muted">Not recorded</span>}
+                  {outlet.credit_terms === null && outlet.credit_terms_raw && (
+                    <span className="muted small"> · source “{outlet.credit_terms_raw}”</span>
+                  )}
+                  <span className="raw-line">
+                    Terms only — no receivables data supplied, so no outstanding amount is calculated.
+                  </span>
+                </>
+              }
+            />
+            <Field
+              label="Master status"
+              value={
+                <>
+                  {outlet.status ?? <span className="muted">Unknown</span>}
+                  <span className="muted small"> · kept separate from billing activity</span>
+                  {(outlet.status_raw.trim() !== (outlet.status ?? "") || outlet.status === null) && (
+                    <span className="raw-line">Source value: “{outlet.status_raw}”</span>
+                  )}
+                </>
+              }
+            />
+            <Field
+              label="Territory"
+              value={
+                <>
+                  {outlet.territory_status === "assigned" && outlet.assigned_bdm_code
+                    ? outlet.assigned_bdm_code
+                    : "Unassigned"}
+                  <span className="raw-line">
+                    Assumption: assignment is by normalized town only; there is no explicit outlet-to-BDM field in
+                    the source data.
+                  </span>
+                </>
+              }
+            />
+            <Field
+              label="Coordinates"
+              value={
+                outlet.latitude !== null && outlet.longitude !== null ? (
+                  <>
+                    <span className="mono">
+                      {outlet.latitude.toFixed(4)}, {outlet.longitude.toFixed(4)}
+                    </span>
+                    <span className="raw-line">City-level context only; never treated as visit verification.</span>
+                  </>
+                ) : (
+                  <span className="muted">Not recorded</span>
+                )
+              }
+            />
+          </dl>
+        </div>
+      </details>
 
-      <section className="section" aria-labelledby="latest-visit-heading">
-        <SectionHeading
-          title="Latest recorded visit"
-          action={<Pill tone="neutral">Recorded history · not verified attendance</Pill>}
-        />
-        {data.latest_recorded_visit ? (
-          <article className="card latest-visit-card" id="latest-visit-heading">
-            <div className="visit-head">
-              <div>
-                <span className="mono small muted">{data.latest_recorded_visit.visit_ref}</span>
-                <h3>{formatShortDate(data.latest_recorded_visit.visit_date)}</h3>
-              </div>
-              <Pill
-                tone={
-                  data.latest_recorded_visit.record_type === "historical_import"
-                    ? "neutral"
-                    : "accent"
-                }
-              >
-                {data.latest_recorded_visit.record_type === "historical_import"
-                  ? "Historical import"
-                  : "Demo app entry"}
-              </Pill>
-            </div>
-            <p className="latest-visit-source">
-              <strong>Source:</strong> {data.latest_recorded_visit.source_label}
-            </p>
-            <div className="visit-facts">
-              {data.latest_recorded_visit.check_in && (
-                <span>
-                  <strong>Check-in:</strong> {data.latest_recorded_visit.check_in}
-                </span>
-              )}
-              {data.latest_recorded_visit.duration_minutes !== null && (
-                <span>
-                  <strong>Duration:</strong> {data.latest_recorded_visit.duration_minutes} mins
-                </span>
-              )}
-              {data.latest_recorded_visit.purpose && (
-                <span>
-                  <strong>Purpose:</strong> {data.latest_recorded_visit.purpose}
-                </span>
-              )}
-            </div>
-            {data.latest_recorded_visit.remarks && (
-              <p className="visit-note">{data.latest_recorded_visit.remarks}</p>
-            )}
-            <p className="muted small">{data.latest_recorded_visit.note}</p>
+        {(data.quality_flags.length > 0 || data.possible_duplicates.length > 0) && (
+          <details className="card disclosure-card">
+            <summary>Data checks ({data.quality_flags.length} flags, {data.possible_duplicates.length} possible duplicates)</summary>
+      <section className="section" aria-labelledby="flags-heading">
+        <SectionHeading title="Data quality and visit flags" count={data.quality_flags.length} />
+        {data.quality_flags.length === 0 ? (
+          <div className="card quality-clear-card" id="flags-heading">
             <p className="muted small">
-              Latest by recorded visit date among stored visits for this outlet. Imported historical
-              records are self-reported log entries and are not proof of attendance.
+              No data-quality flags apply to this outlet’s master record for this visit. Possible
+              duplicates are listed separately below when flagged.
             </p>
-          </article>
+          </div>
         ) : (
-          <EmptyState title="No recorded visit on file">
-            No imported historical visit or demo app visit is recorded for this outlet.
-          </EmptyState>
-        )}
-      </section>
-
-      <section id="outlet-followups" className="section" aria-labelledby="new-commitments-heading">
-        <SectionHeading
-          title="Open commitments from new visits"
-          count={data.open_commitments_from_new_visits.length}
-        />
-        <p id="new-commitments-heading" className="muted small section-intro">
-          Open follow-ups created while logging a visit outcome in this demo app. They are separate
-          from imported historical visits and use the demo business calendar.
-        </p>
-        {data.open_commitments_from_new_visits.length === 0 ? (
-          <EmptyState title="No open commitments from new visits">
-            When you log a visit and add a promise or next step, it appears here with its due date.
-          </EmptyState>
-        ) : (
-          <div className="card-list">
-            {data.open_commitments_from_new_visits.map((item) => (
-              <FollowUpCard
-                key={item.id}
-                item={item}
-                businessDate={data.business_date}
-                onChanged={reload}
-                showOutletLink={false}
-              />
+          <div className="card flag-card" id="flags-heading">
+            {data.quality_flags.map((flag) => (
+              <div className="flag-row" key={flag.code}>
+                <span className="flag-icon" aria-hidden="true">
+                  !
+                </span>
+                <div>
+                  <strong>{flag.label}</strong>
+                  <p className="muted small">{flag.detail}</p>
+                </div>
+              </div>
             ))}
           </div>
         )}
       </section>
 
-      <section className="section" aria-labelledby="context-heading">
-        <SectionHeading title="Conversation context" />
-        <div className="card context-card">
-          <p className="muted small card-intro">
-            Deterministic prompts derived only from stored records. No generative AI, external data or debt
-            calculation is used.
-          </p>
-          <ul id="context-heading" className="context-list">
-            {data.conversation_context.map((line, index) => (
-              <li key={index}>{line}</li>
+      {data.possible_duplicates.length > 0 && (
+        <section className="section" aria-labelledby="dupes-heading">
+          <SectionHeading title="Possible duplicates" />
+          <div className="card" id="dupes-heading">
+            <p className="muted small card-intro">
+              High-confidence matches flagged during import. Records are kept separate and never merged
+              automatically; confirm with the business before combining.
+            </p>
+            {data.possible_duplicates.map((related) => (
+              <div className="related-row" key={related.outlet_code}>
+                <div>
+                  <strong>
+                    {related.display_name} <span className="mono muted">{related.outlet_code}</span>
+                  </strong>
+                  <p className="muted small">
+                    {related.town ?? "Unmatched town"} · Evidence: {related.evidence.join("; ") || "see data quality"}
+                  </p>
+                </div>
+              </div>
             ))}
-          </ul>
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
 
+          </details>
+        )}
+      </>}
+
+      {view === "outlet-followups" && (
+        <section id="outlet-followups" className="section" aria-label="Outlet follow-ups">
+          {openCommitments.length === 0 && <EmptyState title="No open follow-ups" />}
+          <div className="card-list">
+            {openCommitments.map(item => (
+              <FollowUpCard key={item.id} item={item} businessDate={data.business_date} onChanged={reload} showOutletLink={false} />
+            ))}
+          </div>
+          {completedFollowUpsHere.length > 0 && (
+            <details className="card disclosure-card">
+              <summary>Completed ({completedFollowUpsHere.length})</summary>
+              {completedFollowUpsHere.map(item => (
+                <FollowUpCard key={item.id} item={item} businessDate={data.business_date} onChanged={reload} showOutletLink={false} />
+              ))}
+            </details>
+          )}
+        </section>
+      )}
+      {view === "outlet-billing" && (
       <section id="outlet-billing" className="section" aria-labelledby="billing-heading">
         <SectionHeading
           title="Recorded billing & unit trend"
@@ -538,199 +634,67 @@ export function OutletBriefPage({
         </div>
       </section>
 
-      <details className="section card disclosure-card">
-        <summary>Outlet details</summary>
-        <div className="card">
-          <dl className="detail-grid" id="master-heading">
-            <Field label="Outlet code" value={outlet.outlet_code} mono />
-            <Field
-              label="Outlet name"
-              value={
-                <>
-                  {outlet.outlet_name || <span className="muted">Blank in source; code used for display</span>}
-                  {outlet.outlet_name && outlet.name_missing && <Pill tone="warn">Missing</Pill>}
-                </>
-              }
-            />
-            <Field
-              label="Town"
-              value={
-                <>
-                  {outlet.town ?? <span className="muted">Unmatched</span>}
-                  {hasRawDiff && outlet.town_raw.trim().toLowerCase() !== (outlet.town ?? "").toLowerCase() && (
-                    <span className="muted small"> · source “{outlet.town_raw}”</span>
-                  )}
-                </>
-              }
-            />
-            <Field
-              label="Type"
-              value={
-                <>
-                  {outlet.outlet_type}
-                  {outlet.outlet_type_raw.trim().toLowerCase() !== outlet.outlet_type.toLowerCase() && (
-                    <span className="muted small"> · source “{outlet.outlet_type_raw}”</span>
-                  )}
-                </>
-              }
-            />
-            <Field label="Owner" value={outlet.owner_name || <span className="muted">Not recorded</span>} />
-            <Field
-              label="Phone"
-              value={
-                <>
-                  {formatPhone(outlet.phone, outlet.phone_status, outlet.phone_raw)}
-                  <span className="muted small"> · {phoneStatusLabel(outlet.phone_status)}, stored as text</span>
-                  {outlet.phone_status !== "missing" && outlet.phone_raw !== outlet.phone && (
-                    <span className="raw-line">Source value: “{outlet.phone_raw}”</span>
-                  )}
-                </>
-              }
-            />
-            <Field
-              label="Onboarded"
-              value={
-                outlet.onboarded_date ? (
-                  <>
-                    {formatShortDate(outlet.onboarded_date)}
-                    <span className="muted small"> · parsed {outlet.onboarded_format}</span>
-                  </>
-                ) : (
-                  <span className="muted">Not parseable · source “{outlet.onboarded_raw}”</span>
-                )
-              }
-            />
-            <Field
-              label="Credit terms"
-              value={
-                <>
-                  {outlet.credit_terms ?? <span className="muted">Not recorded</span>}
-                  {outlet.credit_terms === null && outlet.credit_terms_raw && (
-                    <span className="muted small"> · source “{outlet.credit_terms_raw}”</span>
-                  )}
-                  <span className="raw-line">
-                    Terms only — no receivables data supplied, so no outstanding amount is calculated.
-                  </span>
-                </>
-              }
-            />
-            <Field
-              label="Master status"
-              value={
-                <>
-                  {outlet.status ?? <span className="muted">Unknown</span>}
-                  <span className="muted small"> · kept separate from billing activity</span>
-                  {(outlet.status_raw.trim() !== (outlet.status ?? "") || outlet.status === null) && (
-                    <span className="raw-line">Source value: “{outlet.status_raw}”</span>
-                  )}
-                </>
-              }
-            />
-            <Field
-              label="Territory"
-              value={
-                <>
-                  {outlet.territory_status === "assigned" && outlet.assigned_bdm_code
-                    ? outlet.assigned_bdm_code
-                    : "Unassigned"}
-                  <span className="raw-line">
-                    Assumption: assignment is by normalized town only; there is no explicit outlet-to-BDM field in
-                    the source data.
-                  </span>
-                </>
-              }
-            />
-            <Field
-              label="Coordinates"
-              value={
-                outlet.latitude !== null && outlet.longitude !== null ? (
-                  <>
-                    <span className="mono">
-                      {outlet.latitude.toFixed(4)}, {outlet.longitude.toFixed(4)}
-                    </span>
-                    <span className="raw-line">City-level context only; never treated as visit verification.</span>
-                  </>
-                ) : (
-                  <span className="muted">Not recorded</span>
-                )
-              }
-            />
-          </dl>
-        </div>
-      </details>
-
-      <section className="section" aria-labelledby="flags-heading">
-        <SectionHeading title="Data quality and visit flags" count={data.quality_flags.length} />
-        {data.quality_flags.length === 0 ? (
-          <div className="card quality-clear-card" id="flags-heading">
-            <p className="muted small">
-              No data-quality flags apply to this outlet’s master record for this visit. Possible
-              duplicates are listed separately below when flagged.
-            </p>
-          </div>
-        ) : (
-          <div className="card flag-card" id="flags-heading">
-            {data.quality_flags.map((flag) => (
-              <div className="flag-row" key={flag.code}>
-                <span className="flag-icon" aria-hidden="true">
-                  !
-                </span>
-                <div>
-                  <strong>{flag.label}</strong>
-                  <p className="muted small">{flag.detail}</p>
-                </div>
+      )}
+      {view === "outlet-history" && <>
+      <section className="section" aria-labelledby="latest-visit-heading">
+        <SectionHeading
+          title="Latest recorded visit"
+          action={<Pill tone="neutral">Recorded history · not verified attendance</Pill>}
+        />
+        {data.latest_recorded_visit ? (
+          <article className="card latest-visit-card" id="latest-visit-heading">
+            <div className="visit-head">
+              <div>
+                <span className="mono small muted">{data.latest_recorded_visit.visit_ref}</span>
+                <h3>{formatShortDate(data.latest_recorded_visit.visit_date)}</h3>
               </div>
-            ))}
-          </div>
+              <Pill
+                tone={
+                  data.latest_recorded_visit.record_type === "historical_import"
+                    ? "neutral"
+                    : "accent"
+                }
+              >
+                {data.latest_recorded_visit.record_type === "historical_import"
+                  ? "Historical import"
+                  : "Demo app entry"}
+              </Pill>
+            </div>
+            <p className="latest-visit-source">
+              <strong>Source:</strong> {data.latest_recorded_visit.source_label}
+            </p>
+            <div className="visit-facts">
+              {data.latest_recorded_visit.check_in && (
+                <span>
+                  <strong>Check-in:</strong> {data.latest_recorded_visit.check_in}
+                </span>
+              )}
+              {data.latest_recorded_visit.duration_minutes !== null && (
+                <span>
+                  <strong>Duration:</strong> {data.latest_recorded_visit.duration_minutes} mins
+                </span>
+              )}
+              {data.latest_recorded_visit.purpose && (
+                <span>
+                  <strong>Purpose:</strong> {data.latest_recorded_visit.purpose}
+                </span>
+              )}
+            </div>
+            {data.latest_recorded_visit.remarks && (
+              <p className="visit-note">{data.latest_recorded_visit.remarks}</p>
+            )}
+            <p className="muted small">{data.latest_recorded_visit.note}</p>
+            <p className="muted small">
+              Latest by recorded visit date among stored visits for this outlet. Imported historical
+              records are self-reported log entries and are not proof of attendance.
+            </p>
+          </article>
+        ) : (
+          <EmptyState title="No recorded visit on file">
+            No imported historical visit or demo app visit is recorded for this outlet.
+          </EmptyState>
         )}
       </section>
-
-      {data.possible_duplicates.length > 0 && (
-        <section className="section" aria-labelledby="dupes-heading">
-          <SectionHeading title="Possible duplicates" />
-          <div className="card" id="dupes-heading">
-            <p className="muted small card-intro">
-              High-confidence matches flagged during import. Records are kept separate and never merged
-              automatically; confirm with the business before combining.
-            </p>
-            {data.possible_duplicates.map((related) => (
-              <div className="related-row" key={related.outlet_code}>
-                <div>
-                  <strong>
-                    {related.display_name} <span className="mono muted">{related.outlet_code}</span>
-                  </strong>
-                  <p className="muted small">
-                    {related.town ?? "Unmatched town"} · Evidence: {related.evidence.join("; ") || "see data quality"}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {otherFollowUps.length > 0 && (
-        <section className="section" aria-labelledby="followups-heading">
-          <SectionHeading
-            title="Other follow-ups & completed history"
-            count={otherFollowUps.length}
-          />
-          <p id="followups-heading" className="muted small section-intro">
-            Completed commitments and any open follow-ups not created from a new demo visit.
-          </p>
-          <div className="card-list">
-            {otherFollowUps.map((item: CommitmentItem) => (
-              <FollowUpCard
-                key={item.id}
-                item={item}
-                businessDate={data.business_date}
-                onChanged={reload}
-                showOutletLink={false}
-              />
-            ))}
-          </div>
-        </section>
-      )}
 
       <section id="outlet-history" className="section" aria-labelledby="app-visits-heading">
         <SectionHeading title="Demo app visits" count={data.app_visits.length} />
@@ -739,8 +703,8 @@ export function OutletBriefPage({
           persistent database volume.
         </p>
         {data.app_visits.length === 0 ? (
-          <EmptyState title="No demo app visits recorded for this outlet yet">
-            Use the guided visit workflow above to record one.
+          <EmptyState title="No visits saved here yet">
+            <Link className="text-link" to="#visit-workflow">Record a visit</Link>
           </EmptyState>
         ) : (
           <div className="card-list" id="app-visits-heading">
@@ -850,11 +814,7 @@ export function OutletBriefPage({
         )}
       </details>
 
-      <p className="muted small footer-note">
-        <ShieldIcon width={14} height={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-        Demo authentication only — scope is simulated via the selected BDM header. Visit history is imported,
-        self-reported data and is not verified attendance.
-      </p>
+      </>}
     </div>
   );
 }

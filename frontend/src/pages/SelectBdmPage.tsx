@@ -23,35 +23,12 @@ export function SelectBdmPage({
   return (
     <div className="page page-select">
       <section className="hero-card hero-select">
-        <span className="eyebrow">Get started · demo</span>
-        <h1>Choose your BDM</h1>
-        <p>
-          Choose a Business Development Manager to see their visits and follow-ups.
-        </p>
+        <h1>Choose your profile</h1>
         <div className="notice notice-demo">
           <ShieldIcon width={19} height={19} />
           <div>
-            <strong>Demo only.</strong> Choose a profile to explore. No login required.
+            <strong>Demo mode.</strong> Your choice stays on this device.
           </div>
-        </div>
-      </section>
-
-      <section className="snapshot-grid" aria-label="Dataset snapshot">
-        <div>
-          <span className="snapshot-value">{formatCount(bootstrap.counts.outlets)}</span>
-          <span className="snapshot-label">outlets</span>
-        </div>
-        <div>
-          <span className="snapshot-value">{formatCount(bootstrap.counts.historical_visits)}</span>
-          <span className="snapshot-label">imported visits</span>
-        </div>
-        <div>
-          <span className="snapshot-value">{formatCount(bootstrap.counts.billing_rows)}</span>
-          <span className="snapshot-label">billing rows</span>
-        </div>
-        <div>
-          <span className="snapshot-value">{bootstrap.counts.bdms}</span>
-          <span className="snapshot-label">BDMs</span>
         </div>
       </section>
 
@@ -61,9 +38,6 @@ export function SelectBdmPage({
             Your team <span className="count-badge">{bootstrap.bdms.length}</span>
           </h2>
         </div>
-        <p className="muted small section-intro">
-          You can switch BDMs at any time. Your choice is remembered on this device.
-        </p>
         <div className="bdm-grid">
           {bootstrap.bdms.map((bdm) => {
             const isSelected = bdm.bdm_code === selectedCode;
@@ -79,6 +53,8 @@ export function SelectBdmPage({
                   </div>
                   {isSelected && <Pill tone="good">Selected</Pill>}
                 </div>
+                <p>{bdm.territory ?? bdm.territory_raw}</p>
+                <details className="inline-details"><summary>Profile details</summary>
                 <dl className="bdm-card-meta">
                   <div>
                     <dt>Territory</dt>
@@ -102,7 +78,7 @@ export function SelectBdmPage({
                     <dt>Joined</dt>
                     <dd>{formatShortDate(bdm.joined_date)}</dd>
                   </div>
-                </dl>
+                </dl></details>
                 <button
                   type="button"
                   className={`btn btn-block btn-small ${isSelected ? "btn-primary" : "btn-secondary"}`}
@@ -119,6 +95,25 @@ export function SelectBdmPage({
 
       <details className="card disclosure-card">
         <summary>About this demo and its data</summary>
+      <section className="snapshot-grid" aria-label="Dataset snapshot">
+        <div>
+          <span className="snapshot-value">{formatCount(bootstrap.counts.outlets)}</span>
+          <span className="snapshot-label">outlets</span>
+        </div>
+        <div>
+          <span className="snapshot-value">{formatCount(bootstrap.counts.historical_visits)}</span>
+          <span className="snapshot-label">imported visits</span>
+        </div>
+        <div>
+          <span className="snapshot-value">{formatCount(bootstrap.counts.billing_rows)}</span>
+          <span className="snapshot-label">billing rows</span>
+        </div>
+        <div>
+          <span className="snapshot-value">{bootstrap.counts.bdms}</span>
+          <span className="snapshot-label">BDMs</span>
+        </div>
+      </section>
+
         <p className="muted small">{bootstrap.demo_auth_notice}</p>
         <InlineNotice tone="info">
         <AlertIcon width={16} height={16} style={{ verticalAlign: "-3px", marginRight: 6 }} />

@@ -1,3 +1,4 @@
+import { remember, recall, forget } from "./snapshots";
 import type {
   BootstrapResponse,
   CaptureSessionRequest,
@@ -108,17 +109,32 @@ async function request<T>(
   if (bdmCode) headers["X-Demo-BDM"] = bdmCode;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
+  const route = path.split("/").slice(0, 2).join("/");
+  const snapshot = !options.method && (path === "/bootstrap" ||
+    (bdmCode && (path === "/my-day" || path === "/follow-ups" || /^\/outlets\/[^/]+$/.test(path))));
+  const owner = bdmCode ?? "bootstrap";
+  const fallback = async (error: ApiError): Promise<T> => {
+    if (snapshot && retryable(error)) {
+      const cached = await recall<T>(owner, path);
+      if (cached) return cached;
+      throw new ApiError(error.status, "Offline. Open this page online first to save a copy.");
+    }
+    throw error;
+  };
+  if (snapshot && !navigator.onLine) return fallback(new ApiError(0, "Offline"));
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
+      signal: (snapshot || path === "/visits/workflow") && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(15000)])
+        : options.signal,
     });
   } catch (error) {
     if ((error as { name?: string }).name === "AbortError") throw error;
-    throw new ApiError(0, "Could not reach the API. Check that the backend service is running.");
+    return fallback(new ApiError(0, "Could not reach the API. Check that the backend service is running."));
   }
 
   const contentType = response.headers.get("content-type") ?? "";
@@ -134,12 +150,21 @@ async function request<T>(
   }
 
   if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      extractDetail(payload, `Request failed (${response.status} ${response.statusText})`),
-    );
+    const error = new ApiError(response.status,
+      extractDetail(payload, `Request failed (${response.status} ${response.statusText})`));
+    if (snapshot && [401, 403, 404].includes(response.status)) await forget(owner, path);
+    return fallback(error);
   }
+  if ((snapshot || path === "/visits/workflow") && (!payload || typeof payload !== "object" ||
+      (path === "/visits/workflow" && !(payload as WorkflowVisitResponse).visit?.id))) {
+    return fallback(new ApiError(0, "Incomplete API response. Retry when connected."));
+  }
+  if (snapshot || (bdmCode && route === "/my-day")) await remember(owner, route === "/my-day" ? route : path, payload);
   return payload as T;
+}
+
+export function retryable(error: unknown) {
+  return error instanceof ApiError && (error.status === 0 || error.status >= 500 || [408, 429].includes(error.status));
 }
 
 export const api = {
@@ -200,8 +225,8 @@ export const api = {
   createVisit: (payload: VisitCreateRequest) =>
     request<VisitCreateResponse>("/visits", { method: "POST", body: payload }),
 
-  createWorkflowVisit: (payload: WorkflowVisitCreateRequest) =>
-    request<WorkflowVisitResponse>("/visits/workflow", { method: "POST", body: payload }),
+  createWorkflowVisit: (payload: WorkflowVisitCreateRequest, bdmCode: string) =>
+    request<WorkflowVisitResponse>("/visits/workflow", { method: "POST", body: payload, bdmCode }),
 
   visitDetail: (visitId: number, signal?: AbortSignal) =>
     request<WorkflowVisitResponse>(`/visits/${visitId}`, { signal }),

@@ -1,10 +1,10 @@
+import { CachedNotice, useRefreshOnSync } from "../components/OfflineStatus";
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../api";
 import type { BdmSummary, BootstrapResponse, CommitmentItem, FollowUpsResponse } from "../types";
 import { formatShortDate } from "../utils";
 import { FollowUpCard } from "../components/FollowUpCard";
-import { ErrorBlock, InlineNotice, LoadingBlock, SectionHeading } from "../components/States";
+import { ErrorBlock, LoadingBlock, SectionHeading } from "../components/States";
 
 type FollowUpTab = "all" | "due" | "overdue" | "upcoming" | "completed";
 
@@ -13,6 +13,7 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  useRefreshOnSync(setReloadKey);
   const [tab, setTab] = useState<FollowUpTab>("all");
 
   useEffect(() => {
@@ -68,24 +69,11 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
 
   return (
     <div className="page page-followups">
+      {data && <CachedNotice data={data} />}
       <section className="hero-card hero-compact">
-        <span className="eyebrow">Follow-ups · demo</span>
         <h1>Follow-ups</h1>
-        <p>
-          Commitments for <strong>{bdm.name}</strong> as of the demo business date{" "}
-          <strong>{formatShortDate(data?.business_date ?? "")}</strong>.
-          {overdue.length > 0 && (
-            <>
-              {" "}
-              <strong className="hero-alert">{overdue.length} overdue.</strong>
-            </>
-          )}
-        </p>
+        <p>{bdm.name} · {open.length} open · {overdue.length} overdue</p>
       </section>
-
-      <InlineNotice tone="info">
-        Complete an action with a short outcome, or reschedule it with a reason.
-      </InlineNotice>
 
       <div className="segmented segmented-scroll" role="tablist" aria-label="Follow-up lists">
         {tabs.map((item) => (
@@ -244,13 +232,6 @@ export function FollowUpsPage({ bdm }: { bootstrap: BootstrapResponse; bdm: BdmS
         </section>
       )}
 
-      <p className="muted small footer-note">
-        Plan your next visit: {" "}
-        <Link to="/today" className="text-link">
-          return to My Day
-        </Link>
-        .
-      </p>
     </div>
   );
 }

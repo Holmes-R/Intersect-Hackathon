@@ -22,9 +22,9 @@ export function Layout({
   const location = useLocation();
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [location.pathname]);
+  }, [location.pathname, location.hash]);
 
-  const onSelectPage = location.pathname === "/select";
+
 
   const navItems = [
     { to: "/today", label: "My Day", icon: <TodayIcon width={22} height={22} /> },
@@ -52,7 +52,7 @@ export function Layout({
             <LogoMark />
             <span className="brand-text">
               <span className="brand-name">Visit Companion</span>
-              <span className="brand-sub">iPhone distribution · Tamil Nadu</span>
+
             </span>
           </NavLink>
           <NavLink
@@ -80,14 +80,6 @@ export function Layout({
         <span>
           <strong>Billing</strong> {formatMonth(bootstrap.latest_reporting_month)}
         </span>
-        {!onSelectPage && selectedBdm && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="context-territory">
-              {selectedBdm.name} · {selectedBdm.territory ?? selectedBdm.territory_raw}
-            </span>
-          </>
-        )}
       </div>
 
       <main id="main-content" className="app-main" tabIndex={-1}>{children}</main>

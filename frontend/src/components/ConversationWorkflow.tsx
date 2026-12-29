@@ -1124,19 +1124,11 @@ export function ConversationWorkflow({
   if (draft.step === "consent") {
     return (
       <div className="workflow-panel conversation-panel">
-        <div className="workflow-identity workflow-identity-compact">
-          <span className="basis-label">Obtain explicit consent before recording</span>
-          <strong>
-            Consent for {draft.outlet_code}
-          </strong>
-          <span className="small">
-            Recording is optional. You can continue with manual visit notes at any time without recording.
-          </span>
-        </div>
-        <InlineNotice tone="demo">
-          {workflow.recording_notice ||
-            "Conversation audio is optional and recorded only after explicit consent. Audio is stored privately on the local server and is never sent to an external service by this demo."}
-        </InlineNotice>
+        {!draft.consent_id && (
+          <button type="button" className="btn btn-primary btn-block" disabled={consentBusy} onClick={() => void skipRecordingToManual()}>
+            Enter notes manually
+          </button>
+        )}
         {draft.consent_id ? (
           <div className="conversation-consent-recorded">
             <Pill tone="good">Consent already recorded</Pill>
@@ -1179,20 +1171,15 @@ export function ConversationWorkflow({
             </div>
             <div className="button-row">
               <button type="button" className="btn btn-secondary btn-small" onClick={() => void skipRecordingToManual()}>
-                Skip recording — enter visit notes manually
+                Enter notes manually
               </button>
             </div>
           </div>
         ) : (
           <>
             <div className="workflow-subcard conversation-consent-card">
-              <div className="workflow-subcard-head">
-                <strong>Consent confirmation</strong>
-                <Pill tone="warn">Required before any recording</Pill>
-              </div>
-              <p className="muted small">
-                Consent version: <span className="mono">{workflow.recording_consent_version || "demo-consent-v1"}</span>
-              </p>
+              <strong>Record with permission</strong>
+              <p className="muted small">Optional. Audio stays on the demo server. Analysis uses a sample transcript.</p>
               <label className="conversation-checkbox">
                 <input
                   type="checkbox"
@@ -1238,10 +1225,7 @@ export function ConversationWorkflow({
                 </div>
               </div>
               <p className="muted small">
-                Audio retention: audio bytes are removed after {workflow.recording_retention_days || 180} day(s)
-                by the configured retention policy; transcripts and AI analysis remain labelled supporting context
-                unless the recording is deleted. Phone numbers and email addresses are masked where PII redaction
-                is enabled. This local demo stores audio on the server and does not send recordings externally.
+                Audio expires after {workflow.recording_retention_days || 180} days. Transcripts and analysis remain until deleted.
               </p>
               {consentError && (
                 <p className="form-error" role="alert">
@@ -1267,15 +1251,7 @@ export function ConversationWorkflow({
                   onClick={() => void submitConsent()}
                   disabled={consentBusy || !consentChecked}
                 >
-                  {consentBusy ? "Recording consent…" : "Record explicit consent & continue"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={() => void skipRecordingToManual()}
-                  disabled={consentBusy}
-                >
-                  Skip recording — enter notes manually
+                  {consentBusy ? "Saving…" : "Confirm consent & continue"}
                 </button>
               </div>
             </div>
@@ -1519,7 +1495,7 @@ export function ConversationWorkflow({
             onClick={() => void skipRecordingToManual()}
             disabled={isCaptureActive || uploading}
           >
-            Skip AI recording — enter notes manually
+            Enter notes manually
           </button>
         </div>
         <p className="muted small">
@@ -1535,12 +1511,7 @@ export function ConversationWorkflow({
   if (draft.step === "review") {
     return (
       <div className="conversation-review-panel">
-        {!draft.recording_id && draft.conversation_mode !== "recording" ? (
-          <InlineNotice tone="info">
-            <strong>Manual visit notes.</strong> No recording, transcript or AI suggestions are attached to this
-            visit. Complete the BDM-confirmed fields below.
-          </InlineNotice>
-        ) : (
+        {(draft.recording_id || draft.conversation_mode === "recording") && (
           <>
             {detailLoading && (
               <p className="muted small" role="status">

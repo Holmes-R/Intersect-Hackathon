@@ -1,3 +1,4 @@
+import { OfflineStatus } from "./components/OfflineStatus";
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, readStoredBdmCode, storeBdmCode } from "./api";
@@ -83,6 +84,7 @@ export default function App() {
 
   return (
     <Layout bootstrap={bootstrap} selectedBdm={selectedBdm}>
+      {selectedBdm && <OfflineStatus key={selectedBdm.bdm_code} owner={selectedBdm.bdm_code} />}
       <Routes>
         <Route
           path="/select"
