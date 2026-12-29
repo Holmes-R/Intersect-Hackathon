@@ -1246,7 +1246,7 @@ export function VisitWorkflow({
         <div className="card workflow-summary-card">
           <div className="workflow-summary-head">
             <div>
-              <span className="workflow-kicker">Saved visit summary</span>
+              <span className="workflow-kicker">Saved visit summary · demo data</span>
               <h2 id="workflow-saved-heading">
                 Visit saved: {summary.outlet_display_name}{" "}
                 <span className="mono muted">{summary.outlet_code}</span>
@@ -1434,6 +1434,7 @@ export function VisitWorkflow({
           </h2>
           {draft.step === "follow_up" && <Pill tone="accent">Final step</Pill>}
         </div>
+        <p className="muted small">Demo data · Enter sample conversation details only.</p>
         {draft.step === "confirm" && <p className="muted small">Drafts stay on this device. Use a trusted browser.</p>}
 
         {!online && <InlineNotice tone="warn">

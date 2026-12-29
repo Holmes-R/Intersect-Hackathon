@@ -104,7 +104,7 @@ test("offline deep links resolve to the app shell, never API responses", async (
   const files = ["/assets/main.js"];
   let precached;
   runInNewContext(readFileSync("offline-worker.js","utf8"), {
-    files, URL, self:{location:{origin:"https://demo"},addEventListener:(k,f)=>handlers[k]=f},
+    files, URL, self:{location:{origin:"https://demo"},addEventListener:(k,f)=>handlers[k]=f,skipWaiting:async()=>{}},
     caches:{open:async()=>({addAll:paths=>{precached=paths;},match:path=>path})},
   });
   let task;
@@ -134,4 +134,33 @@ test("a disconnected restart can read bootstrap, My Day, follow-ups and a saved 
   } finally {
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
   }
+});
+
+test("online navigation loads the current release, with offline shell fallback", async () => {
+  const handlers = {};
+  let online = true;
+  let activated = false;
+  runInNewContext(readFileSync("offline-worker.js", "utf8"), {
+    files: ["/assets/main.js"], URL,
+    self: {location:{origin:"https://demo"}, addEventListener:(k,f)=>handlers[k]=f,
+      skipWaiting:async()=>{activated=true;}},
+    caches: {open:async()=>({addAll:async()=>{}, match:async()=> "cached release"})},
+    fetch: async () => {
+      if (!online) throw Error("disconnected");
+      return {ok:true, release:"current"};
+    },
+  });
+  let installing;
+  handlers.install({waitUntil:p=>{installing=p;}});
+  await installing;
+  function navigate() {
+    let result;
+    handlers.fetch({request:{url:"https://demo/docs",mode:"navigate",method:"GET"},
+      respondWith:p=>{result=p;}});
+    return result;
+  }
+  assert.equal((await navigate()).release,"current");
+  online = false;
+  assert.equal(await navigate(),"cached release");
+  assert.equal(activated,true);
 });

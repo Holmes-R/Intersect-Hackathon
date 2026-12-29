@@ -91,7 +91,7 @@ export function ConversationDetailCard({
     <article className="card conversation-detail-card">
       <div className="conversation-detail-head">
         <div>
-          <span className="basis-label">Supporting context only — not proof</span>
+          <span className="basis-label">Demo conversation data · supporting context, not proof</span>
           <h3>{heading}</h3>
           <p className="muted small">
             Recording <span className="mono">{recording.recording_ref}</span> · consent{" "}

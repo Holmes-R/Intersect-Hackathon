@@ -648,7 +648,7 @@ function ManagerConversationPanel({
       )}
       <SectionHeading title="Conversation review" action={<Help topic="manager.conversations" label="conversations" />} />
       <InlineNotice tone="warn">
-        Demo analysis uses sample transcripts. Verify suggestions before acting.
+        Demo conversation data. Analysis uses sample transcripts; verify suggestions before acting.
       </InlineNotice>
 
       <div className="manager-stat-grid" aria-label="Filtered conversation summary">
@@ -1087,7 +1087,7 @@ function FieldActivityPanel({
       </div>
 
       <SectionHeading
-        title="Structured visits recorded"
+        title="Structured visits recorded · demo data"
         count={data.structured_visits_recorded}
       />
       {data.structured_visits.length === 0 ? (

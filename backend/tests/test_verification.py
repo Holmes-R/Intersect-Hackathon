@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import random
-import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -543,6 +542,11 @@ def test_otp_acknowledgement_lifecycle_resend_summary_and_scope(
     client: TestClient, monkeypatch
 ) -> None:
     monkeypatch.setenv("OTP_RESEND_COOLDOWN_SECONDS", "1")
+    # Control the service clock rather than depending on a fast machine or
+    # where the request lands within the server's whole-second timestamps.
+    from app import evidence_service
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr(evidence_service, "_now", lambda: now)
     outlet = first_outlet_for("BDM008")
     request_id = "otp-flow-000001"
     payload = conversation_payload(outlet, request_id)
@@ -660,7 +664,7 @@ def test_otp_acknowledgement_lifecycle_resend_summary_and_scope(
     )
     assert early.status_code == 422
     assert "cooldown" in early.json()["detail"].lower()
-    time.sleep(1.05)
+    now += timedelta(seconds=2)
     second_prepare = client.post(
         "/api/visits/acknowledgement/otp",
         json={**resend_payload, "resend": True},
@@ -744,7 +748,6 @@ def test_otp_expiry_attempt_limit_and_unavailable_contact(
     assert saved.json()["summary"]["acknowledgement_status"] == "not_acknowledged"
 
     # Expired OTP cannot be verified and visit saves as expired.
-    time.sleep(1.05)
     payload2 = conversation_payload(outlet, "otp-limits-0002")
     prepared2 = client.post(
         "/api/visits/acknowledgement/otp", json=payload2, headers=auth("BDM008")

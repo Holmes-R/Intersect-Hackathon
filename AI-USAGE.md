@@ -1,51 +1,38 @@
-# AI Usage Disclosure
+# AI usage disclosure
 
-## Summary
+## AI tools actually used
 
-This hackathon submission was built with the assistance of an AI coding agent running in **OpenCode** (model: **DeepSeek V4.1 Flash**). AI was used for implementation, tests, documentation and verification support. The project requirements, supplied dataset and acceptance decisions came from the human participant / hackathon organisers.
+- **ChatGPT / Codex coding agent (this reviewer preparation pass, 29 Dec 2026):** inspected the repository, identified and corrected review-blocking issues, wrote regression coverage, executed commands and tests, and revised README, verification notes and demo script.
+- **Earlier development:** the pre-existing AI-USAGE.md recorded OpenCode with DeepSeek V4.1 Flash for earlier implementation, tests and documentation. This pass did not invoke OpenCode or that model and has not independently verified the earlier tool/model history. Participant input is needed to confirm or amend that disclosure before submission.
 
-The running application itself does **not** call any LLM, speech-recognition API or external AI service. My Day suggestions, outlet briefs, visit workflow prompts and data-quality views are deterministic, rule-based code and use only the supplied CSVs plus demo data entered in the app. The conversation recording feature ships with pluggable provider interfaces and **deterministic local mock implementations only**: the default transcriber returns scripted Tamil/English/Tanglish demo transcripts keyed off the uploaded audio's SHA-256 (clearly labelled “not real speech recognition”), and the default conversation-intelligence provider is a deterministic local rule-based extractor (labelled “not a production LLM”). All mock outputs are supporting suggestions with cited transcript excerpts, reviewed separately from BDM-confirmed data, and never sent externally.
+No external AI service, deployment service or remote publication was invoked in this pass.
 
-## How AI was used
+## Tasks assigned to AI
 
-- Implemented the FastAPI + SQLite backend, React + TypeScript frontend, Docker Compose setup and nginx proxy.
-- Wrote the CSV import/normalization pipeline, explanation-based My Day planning rules, outlet brief, guided visit workflow, follow-up handling and manager/data-quality screens.
-- Extended the workflow with live browser-camera evidence capture, short-lived capture sessions, private evidence storage, SHA-256/dHash duplicate flags, single-reading location metadata and Haversine proximity flags, a local simulated OTP provider with keyed-hash storage and rate/expiry/single-use controls, a separate simulated shopkeeper screen, and manager evidence/review controls.
-- Added consent-gated conversation recording (live microphone start/pause/resume/stop/playback/delete with permission/interruption handling), private audio storage and retention purge, pluggable transcription/intelligence provider interfaces with deterministic local mock providers, editable transcript/English translation, PII masking, grounded insights/suggestions with citations, BDM accept/edit/reject review, persistent follow-up recommendation integration, and manager conversation review/aggregates.
-- Wrote backend pytest tests (including verification and conversation tests) and a Playwright browser verification script used during development.
-- Drafted and updated `README.md`, `AI-USAGE.md`, `docs/API.md` and `docs/DATA_HANDLING.md`.
-- Helped check that the supplied CSV files remained unchanged (SHA-256 verification) and ran clean-start, persistence, API and browser checks.
+- Inspect the existing workflow, import/normalization, recommendation rules, persistence and failure handling; avoid adding new product features.
+- Correct the stale offline shell behavior and nginx upload-limit mismatch, clearly label newly entered conversation data, and allow a separate local review instance without deleting the existing volume.
+- Verify the supplied source data, exercise fresh database import and repeat startup, persistence, OA0008 comparison, scoping, missing values, QR/manual confirmation, retry and duplicate prevention; run the available test/build commands and distinguish environment-blocked checks.
+- Prepare concise reviewer startup instructions and a five-minute demo script using explicitly fictional conversation details.
 
-## Human input and review
+## Human decisions and validation
 
-- The human participant supplied the problem statement, source dataset (`Dataset/*.csv`) and hackathon/demo constraints, including the fraud-resistant visit-verification requirements.
-- Configuration thresholds, proposed conversation prompts, duplicate/proximity heuristic thresholds, OTP simulator and demo behaviour are explicitly marked as proposed demo configuration in the code and docs, not supplied business policy.
-- Any AI-generated verification/security claims were treated as draft engineering assertions and checked with tests, build, clean Docker start and API/UI checks; they are not independent certification.
-- The human participant is responsible for reviewing the code, demo script and submission before publishing or presenting it.
+- The participant requested the review within fifteen minutes, specified the checks, instructed that new conversation details be identified as demo data, prohibited new product features and prohibited external publishing/pushing without authorization.
+- The supplied source CSVs and hackathon problem form the basis of the project; AI did not modify the CSVs in this pass.
+- Existing product thresholds, conversation prompts and simulated verification behavior are proposed demo configuration; they should be reviewed by the participant and business stakeholders.
+- The assistant ran the tests and checks documented in [docs/REVIEW-VERIFICATION.md](docs/REVIEW-VERIFICATION.md). Participant validation of the final browser flow, Docker startup on their own machine, recorded video and submission details is still needed. No claim that the participant already reviewed or approved the code.
 
-## What was not generated by AI
+## An actual AI mistake and correction
 
-- The four source CSVs in `Dataset/` were provided by the hackathon and were not created, edited or zero-filled by the AI. Their SHA-256 hashes are recorded in `README.md` and remain unchanged.
-- No fake customers, orders, payments, outstanding balances, competitor data or recovery revenue figures were added to the dataset.
-- No machine-learning model, real speech-recognition model, LLM or generative external AI service is included in the application. The conversation AI feature uses only local deterministic mock/rule-based providers with explicit mock labels.
+The AI-created offline shell previously served cached HTML first, including when online. After the Help Center was implemented, the participant reported that `/docs` showed “Page not found.” The assistant checked the live page in the prior interaction and confirmed the documentation API was reachable, while the same server at a fresh browser origin (127.0.0.1) rendered the Help Center. That exposed the stale frontend-cache behavior. In this pass, a new regression test demonstrated the specific bug: the test expected the online current release, but received the cached release instead (assertion expected “current”, actual undefined).
 
-## One specific place the AI was wrong, and how it was caught
+The worker was corrected to prefer online navigation, retain its own precached HTML/assets as an offline fallback and activate the new worker after successful installation. The regression test passed, along with all seven frontend tests and the production build. This is automated regression evidence; the final rebuilt app was not re-deployed or re-tested in the live browser in this pass because Docker access was unavailable.
 
-During Playwright end-to-end verification of the guided visit workflow, the AI's first version of the UI showed “Visit saved” only as a small kicker label while the actual heading was just the outlet name. The AI's own E2E test waited for a heading named “Visit saved”, so it timed out after saving a real visit. The failure was caught in the Playwright timeout log (with the saved visit confirmed by the API). We fixed the page heading to read `Visit saved: <outlet name>`, changed the test to assert against the explicit `.workflow-summary-card` summary, and re-ran the flow successfully. A separate verification run also caught the AI writing a second click on a button that had correctly become disabled during save; we replaced that test step with a synchronous double-click to prove the duplicate guard instead of weakening the button state.
+## AI inside the application
 
-I also missed the required `AI-USAGE.md` file in the first submission pass. The human reviewer asked where it was, and that prompt led to this file being added.
+The default runtime has no real LLM or speech service. The mock transcriber generates scripted example transcripts from uploaded audio metadata/hash, not from recognition of the spoken words. The local rule-based extractor produces suggestions grounded in those mock or edited transcript excerpts. A BDM may review, edit, accept or reject them. Role-play conversation details and new records are demo data, separate from imported historical logs; they are not validated sales, payment, attendance or owner acknowledgement. No external AI, SMS or payment calls are required by the default configuration.
 
-During the visit-verification extension, the first backend version emitted an `owner_acknowledgement` evidence signal on every visit, including visits where no acknowledgement was ever requested. Two existing regression tests (`test_follow_up_groups_my_day_due_actions_and_visit_detail` and `test_manager_filters_outcomes_evidence_and_attention`) failed because they assert the established four-signal shape when no acknowledgement is involved. This was caught by running the full pytest suite, not just the new verification tests. We changed the service to include the acknowledgement signal only when a challenge/status was actually requested or recorded, updated the affected assertion in the new test, and re-ran all tests to 77 passing.
+## Verification and submission gaps
 
-A separate refactor script intended to extract an `OtpProvider` abstraction failed a text-match assertion and aborted before writing all files. Checking the module with grep showed the provider was not yet present, so the change was applied in smaller verified edits and tests were re-run. A later full-suite check and clean Docker start were used to catch integration issues that unit-level checks could miss.
+85 backend tests (with a temporary test-only sandbox event-loop workaround and deterministic OTP cooldown test), seven frontend tests, TypeScript/production build, direct CLI import/repeat import and Compose config validation passed. Actual Docker startup was blocked by daemon permissions. See the full verification record for limitations and the warning.
 
-During the conversation-intelligence extension, the first frontend build failed TypeScript checks for an unused helper/import and an impossible narrowed comparison in the suggestion-value branch (`TS6133`/`TS6196`/`TS2367`). Running `npm run build` surfaced them immediately; the unused code was removed, the redundant condition simplified, and the build re-run successfully. The same extension also updated legacy workflow drafts that stored the old single `"conversation"` step by mapping them to the new `"review"` step so existing browser drafts remain recoverable.
-
-## Verification notes
-
-- Backend test suite: **81 passed, 1 warning** (`/tmp/opencode/venv/bin/python -m pytest -q backend/tests`), including 4 new conversation tests covering consent gate/scope/private audio/idempotent upload, mock transcription/PII masking/editing/stale analysis/grounded insights/review actions, visit-save binding/follow-up attachment/manager conversation aggregates/delete preservation, and retention purge/custom provider interfaces.
-- Frontend type-check and production build: `npm run build` (`tsc --noEmit && vite build`) passed after the conversation UI, manager Conversations tab and styles were added. No new Playwright run was performed for the conversation UI in this extension; frontend verification here is the TypeScript type-check/production build, while backend conversation behaviour is covered by the API tests above.
-- Docker clean start, persistence, forced re-import and earlier browser workflow checks were run locally; details are listed in the Verification section of `README.md`.
-- New verification coverage includes capture-session binding/expiry, image content/type/size validation, authorised image retrieval, duplicate detection (exact and dHash-similar), proximity edge cases, OTP lifecycle/expiry/lock/resend/summary invalidation/replay/scope, simulated inbox separation, unsuccessful visits without OTP, and manager evidence filters/review notes.
-- Live browser camera/GPS behaviour depends on browser permissions and hardware. Automated API tests exercise uploads and metadata; browser media flows were not exhaustively tested across physical devices. AI-generated code does not make the prototype fraud-proof; see `README.md` limitations and production requirements.
-- Static QR labels, live photos, optional single browser location readings and simulated OTP acknowledgements are supporting demo signals only and are never presented as proof of a conversation, order, payment, physical visit or real independent owner acknowledgement.
+Participant input needed: confirm any earlier AI tools/models, rehearse on Docker and the reviewer browser, record the demo video, supply the final GitHub repository URL and live URL if required. No invented links, external publication or remote push in this pass.
